@@ -69,16 +69,31 @@ The codebase is structured around three main components that interact via the co
 ### Bot Intelligence
 
 Bot evaluation pipeline (`bot/` directory):
-1. **Threat Detection** (`threats.h`) - Identifies tactical patterns (open four, closed four, open three, etc.)
-2. **Position Evaluator** (`evaluator.h`) - Scores positions based on pattern weights
-3. **Minimax Search** (`bot.h`) - Searches game tree with beam search pruning
+1. **Threat Detection** (`threats.h`) - Identifies tactical patterns (five, open four, closed four, split four, open three, etc.)
+2. **Position Evaluator** (`evaluator.h`) - Scores positions based on pattern weights and positional factors
+3. **Minimax Search** (`bot.h`) - Alpha-beta pruned minimax with beam search to limit breadth
 4. **Weight Configuration** (`weights.h`) - Loads bot parameters from CSV files
+5. **Randomization** (`bot.h`) - Uses `std::mt19937` RNG for tie-breaking to create game variety
 
-Critical decision priority in bot's `think()` method:
-1. Win immediately if possible
-2. Block opponent's winning move
-3. Evaluate candidates with threat-aware scoring
-4. Perform minimax search on top candidates (limited by `beamWidth`)
+**Bot Decision-Making Priority** (`think()` method):
+1. **Win immediately** - Play move that completes 5 in a row
+2. **Create open four** - Play move that creates _XXXX_ pattern (unstoppable, wins next turn)
+3. **Block opponent's win** - Block move that would complete opponent's 5 in a row
+4. **Block opponent's open four** - Block move that would create opponent's _XXXX_ pattern
+5. **Minimax search** - Evaluate top candidates (limited by `beamWidth`) using depth-limited minimax
+
+**Key Tactical Features**:
+- Detects and blocks "open four" threats (_XXXX_) which are winning because opponent cannot block both ends
+- Handles split patterns (e.g., XX_X counts as 4 stones with a gap)
+- Random tie-breaking: adds small noise to scores and randomly selects among moves within 0.1 score
+- Opening variation: first move plays center ±1 cell randomly
+
+**Known Limitations**:
+- **Shallow search**: Default depth 4 minimax only looks 4 moves ahead, limiting strategic planning
+- **Clustering behavior**: Candidate generation only considers moves within 2 cells of existing stones, leading to clustered play
+- **Tactical but not strategic**: Bots handle immediate threats well but lack long-term positional planning
+- **No opening book**: No knowledge of standard Gomoku opening patterns
+- To improve: increase `maxDepth` (slower but smarter), tune pattern weights, or expand candidate generation range
 
 ### Bot Configuration
 
