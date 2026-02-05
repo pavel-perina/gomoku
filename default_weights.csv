@@ -1,20 +1,14 @@
 # Bot weights configuration
-# Pattern scores - exponential scaling
+# Pattern scores - only ratios matter, five is reference point
 five,100000
-openFour,50000
-closedFour,5000
-openThree,2000
-closedThree,200
-openTwo,50
-closedTwo,5
-
-# Defense multiplier (1.0 = equal, <1 = prefer offense)
-defenseFactor,0.7
-
-# Positional bonuses
-centerBonus,3
+openFour,95000
+closedFour,10000
+openThree,4000
+closedThree,500
+openTwo,100
+closedTwo,10
+defenseFactor,1.1
+centerBonus,2
 connectivityBonus,1
-
-# Search parameters
 maxDepth,4
 beamWidth,12

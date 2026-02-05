@@ -111,49 +111,42 @@ private:
             return {center + offset(m_rng), center + offset(m_rng)};
         }
         
-        // CRITICAL: Check for immediate winning moves first
+        // === HARDCODED ABSOLUTE PRIORITIES (Must-do moves) ===
+
+        // Priority 1: Make five (immediate win)
         auto myWins = m_threats.findWinningMoves(m_board, m_myColor);
         if (!myWins.empty()) {
-            std::cout << "[" << m_name << "] Found winning move!\n";
-            // Randomly select among winning moves
+            std::cout << "[" << m_name << "] Immediate win!\n";
             std::uniform_int_distribution<size_t> dist(0, myWins.size() - 1);
             return myWins[dist(m_rng)];
         }
 
-        // Check if we can create an open four (winning threat)
-        auto myOpenFours = m_threats.findOpenFourMoves(m_board, m_myColor);
-        if (!myOpenFours.empty()) {
-            std::cout << "[" << m_name << "] Creating open four (winning threat)!\n";
-            // Randomly select among open four moves
-            std::uniform_int_distribution<size_t> dist(0, myOpenFours.size() - 1);
-            return myOpenFours[dist(m_rng)];
-        }
-
-        // CRITICAL: Check if opponent has winning moves - must block!
+        // Priority 2: Block opponent's five (must block or lose)
         auto oppWins = m_threats.findWinningMoves(m_board, opponent);
         if (!oppWins.empty()) {
-            std::cout << "[" << m_name << "] Must block opponent's winning move";
+            std::cout << "[" << m_name << "] Blocking opponent's immediate win";
             if (oppWins.size() > 1) {
-                std::cout << " (opponent has " << oppWins.size() << " winning moves!)";
+                std::cout << " (" << oppWins.size() << " threats!)";
             }
             std::cout << "\n";
-            // Randomly select among blocking positions
             std::uniform_int_distribution<size_t> dist(0, oppWins.size() - 1);
             return oppWins[dist(m_rng)];
         }
 
-        // CRITICAL: Check if opponent can create open four - must block!
-        auto oppOpenFours = m_threats.findOpenFourMoves(m_board, opponent);
-        if (!oppOpenFours.empty()) {
-            std::cout << "[" << m_name << "] Must block opponent's open four threat";
-            if (oppOpenFours.size() > 1) {
-                std::cout << " (opponent has " << oppOpenFours.size() << " open four threats!)";
+        // Priority 3: Block opponent's closed/split four (they win next turn)
+        auto oppClosedFours = m_threats.findClosedFourMoves(m_board, opponent);
+        if (!oppClosedFours.empty()) {
+            std::cout << "[" << m_name << "] Blocking opponent's four";
+            if (oppClosedFours.size() > 1) {
+                std::cout << " (" << oppClosedFours.size() << " threats!)";
             }
             std::cout << "\n";
-            // Randomly select among blocking positions
-            std::uniform_int_distribution<size_t> dist(0, oppOpenFours.size() - 1);
-            return oppOpenFours[dist(m_rng)];
+            std::uniform_int_distribution<size_t> dist(0, oppClosedFours.size() - 1);
+            return oppClosedFours[dist(m_rng)];
         }
+
+        // === WEIGHT-DRIVEN EVALUATION (Everything else) ===
+        // Creating open four, forks, blocking threats, etc. emerge from weights + minimax
         
         // Generate candidate moves
         auto candidates = generateCandidates();

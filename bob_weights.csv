@@ -1,13 +1,13 @@
-# Bob - aggressive style
+# Bob - slightly more aggressive
 five,100000
-openFour,50000
-closedFour,6000
-openThree,3000
-closedThree,300
-openTwo,80
-closedTwo,8
-defenseFactor,0.8
-centerBonus,5
+openFour,95000
+closedFour,11000
+openThree,4500
+closedThree,600
+openTwo,120
+closedTwo,12
+defenseFactor,1.0
+centerBonus,3
 connectivityBonus,2
 maxDepth,4
 beamWidth,15
