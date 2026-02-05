@@ -2,3 +2,4 @@ build/
 out/
 .code/
 game_replay.txt
+match*.txt
