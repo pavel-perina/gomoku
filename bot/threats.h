@@ -26,21 +26,84 @@ struct Threat {
 
 class ThreatDetector {
 public:
-    // Find all winning moves for player (positions that complete 5)
+    // Find all winning moves for player (positions that complete 5 or create unstoppable threats)
     std::vector<Position> findWinningMoves(const Board& board, Cell player) const {
         std::vector<Position> wins;
-        
+
         for (int y = 0; y < BOARD_SIZE; y++) {
             for (int x = 0; x < BOARD_SIZE; x++) {
                 Position pos{x, y};
                 if (!board.isEmpty(pos)) continue;
-                
+
                 if (isWinningMove(board, pos, player)) {
                     wins.push_back(pos);
                 }
             }
         }
         return wins;
+    }
+
+    // Find all moves that create open four (unstoppable threat)
+    std::vector<Position> findOpenFourMoves(const Board& board, Cell player) const {
+        std::vector<Position> threats;
+
+        for (int y = 0; y < BOARD_SIZE; y++) {
+            for (int x = 0; x < BOARD_SIZE; x++) {
+                Position pos{x, y};
+                if (!board.isEmpty(pos)) continue;
+
+                if (createsOpenFour(board, pos, player)) {
+                    threats.push_back(pos);
+                }
+            }
+        }
+        return threats;
+    }
+
+    // Check if placing at pos creates an open four (_XXXX_)
+    bool createsOpenFour(const Board& board, Position pos, Cell player) const {
+        constexpr int dx[] = {1, 0, 1, 1};
+        constexpr int dy[] = {0, 1, 1, -1};
+
+        for (int dir = 0; dir < 4; dir++) {
+            int count = 1;  // Count the position itself
+            bool openFront = false;
+            bool openBack = false;
+
+            // Count forward
+            int forward = 0;
+            for (int i = 1; i < 5; i++) {
+                Position p{pos.x + dx[dir] * i, pos.y + dy[dir] * i};
+                Cell c = board.at(p);
+                if (c == player) {
+                    forward++;
+                } else {
+                    if (c == Cell::Empty && i == forward + 1) openFront = true;
+                    break;
+                }
+            }
+
+            // Count backward
+            int backward = 0;
+            for (int i = 1; i < 5; i++) {
+                Position p{pos.x - dx[dir] * i, pos.y - dy[dir] * i};
+                Cell c = board.at(p);
+                if (c == player) {
+                    backward++;
+                } else {
+                    if (c == Cell::Empty && i == backward + 1) openBack = true;
+                    break;
+                }
+            }
+
+            count = 1 + forward + backward;
+
+            // Open four: exactly 4 stones with both ends open
+            if (count == 4 && openFront && openBack) {
+                return true;
+            }
+        }
+        return false;
     }
     
     // Check if placing at pos wins the game

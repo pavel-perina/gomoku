@@ -120,6 +120,15 @@ private:
             return myWins[dist(m_rng)];
         }
 
+        // Check if we can create an open four (winning threat)
+        auto myOpenFours = m_threats.findOpenFourMoves(m_board, m_myColor);
+        if (!myOpenFours.empty()) {
+            std::cout << "[" << m_name << "] Creating open four (winning threat)!\n";
+            // Randomly select among open four moves
+            std::uniform_int_distribution<size_t> dist(0, myOpenFours.size() - 1);
+            return myOpenFours[dist(m_rng)];
+        }
+
         // CRITICAL: Check if opponent has winning moves - must block!
         auto oppWins = m_threats.findWinningMoves(m_board, opponent);
         if (!oppWins.empty()) {
@@ -131,6 +140,19 @@ private:
             // Randomly select among blocking positions
             std::uniform_int_distribution<size_t> dist(0, oppWins.size() - 1);
             return oppWins[dist(m_rng)];
+        }
+
+        // CRITICAL: Check if opponent can create open four - must block!
+        auto oppOpenFours = m_threats.findOpenFourMoves(m_board, opponent);
+        if (!oppOpenFours.empty()) {
+            std::cout << "[" << m_name << "] Must block opponent's open four threat";
+            if (oppOpenFours.size() > 1) {
+                std::cout << " (opponent has " << oppOpenFours.size() << " open four threats!)";
+            }
+            std::cout << "\n";
+            // Randomly select among blocking positions
+            std::uniform_int_distribution<size_t> dist(0, oppOpenFours.size() - 1);
+            return oppOpenFours[dist(m_rng)];
         }
         
         // Generate candidate moves
