@@ -1,0 +1,20 @@
+# Bot weights configuration
+# Pattern scores
+five,1000000
+openFour,100000
+closedFour,10000
+openThree,1000
+closedThree,100
+openTwo,10
+closedTwo,1
+
+# Defense multiplier (>1 means prioritize defense)
+defenseFactor,1.1
+
+# Positional bonuses
+centerBonus,5
+connectivityBonus,2
+
+# Search parameters
+maxDepth,4
+beamWidth,15
