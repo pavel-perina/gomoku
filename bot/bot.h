@@ -7,6 +7,7 @@
 #include <limits>
 #include <thread>
 #include <cmath>
+#include <random>
 #include "../common/board.h"
 #include "../common/connection.h"
 #include "../common/protocol.h"
@@ -22,6 +23,7 @@ public:
         : m_connection(std::move(connection))
         , m_name(name)
         , m_evaluator(m_weights)
+        , m_rng(std::random_device{}())
     {}
     
     void setWeights(const BotWeights& weights) {
@@ -102,26 +104,33 @@ private:
         
         Cell opponent = (m_myColor == Cell::Black) ? Cell::White : Cell::Black;
         
-        // First move: play center
+        // First move: play center or near center with some variation
         if (m_board.moveCount() == 0) {
-            return {BOARD_SIZE / 2, BOARD_SIZE / 2};
+            int center = BOARD_SIZE / 2;
+            std::uniform_int_distribution<int> offset(-1, 1);
+            return {center + offset(m_rng), center + offset(m_rng)};
         }
         
         // CRITICAL: Check for immediate winning moves first
         auto myWins = m_threats.findWinningMoves(m_board, m_myColor);
         if (!myWins.empty()) {
             std::cout << "[" << m_name << "] Found winning move!\n";
-            return myWins[0];
+            // Randomly select among winning moves
+            std::uniform_int_distribution<size_t> dist(0, myWins.size() - 1);
+            return myWins[dist(m_rng)];
         }
-        
+
         // CRITICAL: Check if opponent has winning moves - must block!
         auto oppWins = m_threats.findWinningMoves(m_board, opponent);
         if (!oppWins.empty()) {
-            std::cout << "[" << m_name << "] Must block opponent's winning move at " 
-                      << oppWins[0].x << " " << oppWins[0].y << "\n";
-            // If opponent has multiple winning moves, we're probably lost,
-            // but block one anyway
-            return oppWins[0];
+            std::cout << "[" << m_name << "] Must block opponent's winning move";
+            if (oppWins.size() > 1) {
+                std::cout << " (opponent has " << oppWins.size() << " winning moves!)";
+            }
+            std::cout << "\n";
+            // Randomly select among blocking positions
+            std::uniform_int_distribution<size_t> dist(0, oppWins.size() - 1);
+            return oppWins[dist(m_rng)];
         }
         
         // Generate candidate moves
@@ -140,46 +149,62 @@ private:
         
         // Score candidates with improved threat-aware evaluation
         std::vector<std::pair<float, Position>> scored;
+        std::uniform_real_distribution<float> noise(-0.01f, 0.01f);
         for (Position p : candidates) {
             float score = evaluateMoveWithThreats(p);
+            // Add tiny random noise to break ties
+            score += noise(m_rng);
             scored.push_back({score, p});
         }
-        
+
         std::sort(scored.begin(), scored.end(), [](auto& a, auto& b) {
             return a.first > b.first;
         });
-        
+
         // Keep top N for deeper search
         if ((int)scored.size() > m_weights.beamWidth) {
             scored.resize(m_weights.beamWidth);
         }
         
         // Minimax search
-        Position bestMove = scored[0].second;
+        std::vector<Position> bestMoves;
         float bestScore = -std::numeric_limits<float>::infinity();
-        
+        constexpr float SCORE_EPSILON = 0.1f;  // Moves within this range are considered equal
+
         for (auto& [_, pos] : scored) {
             // Make move
             Board testBoard = m_board;
             testBoard.applyMove(pos);
-            
+
             // Check for immediate win
             if (testBoard.checkResult() != GameResult::Ongoing) {
                 return pos;
             }
-            
-            float score = -minimax(testBoard, m_weights.maxDepth - 1, 
+
+            float score = -minimax(testBoard, m_weights.maxDepth - 1,
                                    -std::numeric_limits<float>::infinity(),
                                    std::numeric_limits<float>::infinity(),
                                    false);
-            
-            if (score > bestScore) {
+
+            // Keep track of all moves with similar scores
+            if (score > bestScore + SCORE_EPSILON) {
                 bestScore = score;
-                bestMove = pos;
+                bestMoves.clear();
+                bestMoves.push_back(pos);
+            } else if (score >= bestScore - SCORE_EPSILON) {
+                bestMoves.push_back(pos);
             }
         }
-        
-        std::cout << "[" << m_name << "] Best move: " << bestMove.x << " " << bestMove.y << " (score: " << bestScore << ")\n";
+
+        // Randomly select among best moves
+        Position bestMove = bestMoves[0];
+        if (bestMoves.size() > 1) {
+            std::uniform_int_distribution<size_t> dist(0, bestMoves.size() - 1);
+            bestMove = bestMoves[dist(m_rng)];
+        }
+
+        std::cout << "[" << m_name << "] Best move: " << bestMove.x << " " << bestMove.y
+                  << " (score: " << bestScore << ", " << bestMoves.size() << " similar)\n";
         return bestMove;
     }
     
@@ -369,6 +394,7 @@ private:
     ThreatDetector m_threats;
     Board m_board;
     Cell m_myColor = Cell::Black;
+    std::mt19937 m_rng;
 };
 
 } // namespace Gomoku

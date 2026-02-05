@@ -137,54 +137,53 @@ public:
 
 private:
     // Count stones and open ends in a line through pos
-    std::pair<int, int> countLineThrough(const Board& board, Position pos, 
+    // Handles split patterns with one gap (e.g., XX_X counts as 4)
+    std::pair<int, int> countLineThrough(const Board& board, Position pos,
                                           int dx, int dy, Cell player) const {
         int count = 1;  // The position itself
         int openEnds = 0;
-        
-        // Forward direction
-        bool hitEmpty = false;
-        for (int i = 1; i <= 4; i++) {
-            Position p{pos.x + dx * i, pos.y + dy * i};
-            Cell c = board.at(p);
-            if (c == player) {
-                count++;
-            } else if (c == Cell::Empty && !hitEmpty) {
-                openEnds++;
-                hitEmpty = true;
-                // Check for split patterns: continue counting after one gap
-                for (int j = i + 1; j <= 4; j++) {
-                    Position p2{pos.x + dx * j, pos.y + dy * j};
-                    if (board.at(p2) == player) count++;
-                    else break;
+
+        // Count in one direction with gap support
+        auto countDirection = [&](int dir) -> int {
+            int stones = 0;
+            bool seenGap = false;
+            int i = 1;
+
+            while (i <= 5) {
+                Position p{pos.x + dx * i * dir, pos.y + dy * i * dir};
+                Cell c = board.at(p);
+
+                if (c == player) {
+                    stones++;
+                    i++;
+                } else if (c == Cell::Empty) {
+                    if (!seenGap && stones > 0 && i < 5) {
+                        // First gap after stones - peek ahead
+                        Position p2{pos.x + dx * (i + 1) * dir, pos.y + dy * (i + 1) * dir};
+                        if (board.at(p2) == player) {
+                            // Stone after gap - count through gap
+                            seenGap = true;
+                            i++;  // Skip the gap position
+                            continue;
+                        }
+                    }
+                    // Empty cell marks open end
+                    if (stones > 0 || i == 1) {
+                        openEnds++;
+                    }
+                    break;
+                } else {
+                    // Opponent stone or edge - blocked, not open
+                    break;
                 }
-                break;
-            } else {
-                break;  // Blocked by opponent or edge
             }
-        }
-        
-        // Backward direction  
-        hitEmpty = false;
-        for (int i = 1; i <= 4; i++) {
-            Position p{pos.x - dx * i, pos.y - dy * i};
-            Cell c = board.at(p);
-            if (c == player) {
-                count++;
-            } else if (c == Cell::Empty && !hitEmpty) {
-                openEnds++;
-                hitEmpty = true;
-                for (int j = i + 1; j <= 4; j++) {
-                    Position p2{pos.x - dx * j, pos.y - dy * j};
-                    if (board.at(p2) == player) count++;
-                    else break;
-                }
-                break;
-            } else {
-                break;
-            }
-        }
-        
+
+            return stones;
+        };
+
+        count += countDirection(1);   // Forward
+        count += countDirection(-1);  // Backward
+
         return {count, openEnds};
     }
     
