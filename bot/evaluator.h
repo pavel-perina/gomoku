@@ -7,142 +7,320 @@
 
 namespace Gomoku {
 
+// Pattern types found in a line
+struct LinePatterns {
+    int fives = 0;          // XXXXX - won
+    int openFours = 0;      // _XXXX_ - wins next turn
+    int closedFours = 0;    // OXXXX_ or _XXXXO or X_XXX etc - one move to win
+    int openThrees = 0;     // _XXX_ - becomes open four
+    int closedThrees = 0;   // OXXX_ - becomes closed four
+    int openTwos = 0;       // _XX_ - potential
+    
+    void add(const LinePatterns& other) {
+        fives += other.fives;
+        openFours += other.openFours;
+        closedFours += other.closedFours;
+        openThrees += other.openThrees;
+        closedThrees += other.closedThrees;
+        openTwos += other.openTwos;
+    }
+};
+
 class Evaluator {
 public:
     explicit Evaluator(const BotWeights& weights) : m_weights(&weights) {}
     
     void setWeights(const BotWeights& weights) { m_weights = &weights; }
     
-    // Returns score from perspective of player (positive = good for player)
+    // Evaluate board from player's perspective
     float evaluate(const Board& board, Cell player) const {
-        float myScore = 0.0f;
-        float oppScore = 0.0f;
+        Cell opponent = (player == Cell::Black) ? Cell::White : Cell::Black;
         
-        // Scan all lines
-        scanAllLines(board, player, myScore, oppScore);
+        LinePatterns myPatterns = countAllPatterns(board, player);
+        LinePatterns oppPatterns = countAllPatterns(board, opponent);
         
-        // Apply defense factor
-        float score = myScore - oppScore * m_weights->defenseFactor;
+        // Immediate wins/losses
+        if (myPatterns.fives > 0) return m_weights->five;
+        if (oppPatterns.fives > 0) return -m_weights->five;
         
-        // Add positional bonuses
-        score += evaluatePosition(board, player);
+        // Open four is unstoppable
+        if (myPatterns.openFours > 0) return m_weights->five * 0.9f;
+        if (oppPatterns.openFours > 0) return -m_weights->five * 0.9f;
+        
+        // Double threats (two closed fours, or closed four + open three)
+        int myDoubleThreat = (myPatterns.closedFours >= 2) || 
+                            (myPatterns.closedFours >= 1 && myPatterns.openThrees >= 1);
+        int oppDoubleThreat = (oppPatterns.closedFours >= 2) || 
+                             (oppPatterns.closedFours >= 1 && oppPatterns.openThrees >= 1);
+        
+        if (myDoubleThreat && !oppDoubleThreat) return m_weights->five * 0.8f;
+        if (oppDoubleThreat && !myDoubleThreat) return -m_weights->five * 0.8f;
+        
+        // Regular scoring
+        float score = 0.0f;
+        
+        // My patterns (offensive)
+        score += myPatterns.closedFours * m_weights->closedFour;
+        score += myPatterns.openThrees * m_weights->openThree;
+        score += myPatterns.closedThrees * m_weights->closedThree;
+        score += myPatterns.openTwos * m_weights->openTwo;
+        
+        // Opponent patterns (defensive) - weighted by defense factor
+        score -= oppPatterns.closedFours * m_weights->closedFour * m_weights->defenseFactor;
+        score -= oppPatterns.openThrees * m_weights->openThree * m_weights->defenseFactor;
+        score -= oppPatterns.closedThrees * m_weights->closedThree * m_weights->defenseFactor;
+        score -= oppPatterns.openTwos * m_weights->openTwo * m_weights->defenseFactor;
+        
+        // Positional bonus (small)
+        score += evaluatePosition(board, player) * 0.01f;
         
         return score;
     }
     
-    // Quick evaluation of a single move (used for move ordering)
+    // Evaluate a specific move - what patterns does it create/block?
     float evaluateMove(const Board& board, Position pos, Cell player) const {
-        float score = 0.0f;
+        if (!board.isEmpty(pos)) return -1e9f;
+        
         Cell opponent = (player == Cell::Black) ? Cell::White : Cell::Black;
+        float score = 0.0f;
         
-        // Center distance bonus
-        float dx = pos.x - BOARD_SIZE / 2.0f;
-        float dy = pos.y - BOARD_SIZE / 2.0f;
-        float centerDist = std::sqrt(dx * dx + dy * dy);
-        score += (BOARD_SIZE - centerDist) * m_weights->centerBonus * 0.1f;
+        // Check all 4 directions through this position
+        constexpr int dx[] = {1, 0, 1, 1};
+        constexpr int dy[] = {0, 1, 1, -1};
         
-        // Count adjacent friendly stones
-        for (int ddx = -1; ddx <= 1; ddx++) {
-            for (int ddy = -1; ddy <= 1; ddy++) {
-                if (ddx == 0 && ddy == 0) continue;
-                if (board.at(pos.x + ddx, pos.y + ddy) == player) {
-                    score += m_weights->connectivityBonus;
-                }
-            }
+        int myClosedFours = 0;
+        int myOpenThrees = 0;
+        int oppClosedFours = 0;
+        int oppOpenThrees = 0;
+        
+        for (int dir = 0; dir < 4; dir++) {
+            // What pattern do WE create by playing here?
+            auto [myCount, myOpenEnds] = countLineThrough(board, pos, dx[dir], dy[dir], player);
+            
+            // What pattern does OPPONENT have that we block?
+            auto [oppCount, oppOpenEnds] = countLineThrough(board, pos, dx[dir], dy[dir], opponent);
+            
+            // Score our offensive potential
+            score += scorePattern(myCount, myOpenEnds);
+            
+            // Track threat creation
+            if (myCount >= 4) myClosedFours++;
+            else if (myCount == 3 && myOpenEnds == 2) myOpenThrees++;
+            
+            // Score defensive value (blocking opponent)
+            float blockValue = scorePattern(oppCount, oppOpenEnds) * m_weights->defenseFactor;
+            score += blockValue;
+            
+            // Track what we're blocking
+            if (oppCount >= 4) oppClosedFours++;
+            else if (oppCount == 3 && oppOpenEnds == 2) oppOpenThrees++;
         }
         
-        // Evaluate patterns through this position
-        score += evaluatePatternsThroughPos(board, pos, player);
-        score += evaluatePatternsThroughPos(board, pos, opponent) * m_weights->defenseFactor * 0.5f;
+        // Bonus for creating double threats
+        if (myClosedFours >= 2 || (myClosedFours >= 1 && myOpenThrees >= 1)) {
+            score += m_weights->openFour;  // This is very strong
+        }
+        
+        // Bonus for blocking double threats
+        if (oppClosedFours >= 2 || (oppClosedFours >= 1 && oppOpenThrees >= 1)) {
+            score += m_weights->openFour * 0.5f;
+        }
+        
+        // Small positional bonus
+        float cx = pos.x - BOARD_SIZE / 2.0f;
+        float cy = pos.y - BOARD_SIZE / 2.0f;
+        float dist = std::sqrt(cx * cx + cy * cy);
+        score += (BOARD_SIZE / 2.0f - dist) * m_weights->centerBonus * 0.1f;
         
         return score;
     }
 
 private:
-    void scanAllLines(const Board& board, Cell player, float& myScore, float& oppScore) const {
-        Cell opponent = (player == Cell::Black) ? Cell::White : Cell::Black;
+    // Count stones and open ends in a line through pos
+    std::pair<int, int> countLineThrough(const Board& board, Position pos, 
+                                          int dx, int dy, Cell player) const {
+        int count = 1;  // The position itself
+        int openEnds = 0;
         
-        // Horizontal lines
-        for (int y = 0; y < BOARD_SIZE; y++) {
-            scanLine(board, 0, y, 1, 0, player, opponent, myScore, oppScore);
+        // Forward direction
+        bool hitEmpty = false;
+        for (int i = 1; i <= 4; i++) {
+            Position p{pos.x + dx * i, pos.y + dy * i};
+            Cell c = board.at(p);
+            if (c == player) {
+                count++;
+            } else if (c == Cell::Empty && !hitEmpty) {
+                openEnds++;
+                hitEmpty = true;
+                // Check for split patterns: continue counting after one gap
+                for (int j = i + 1; j <= 4; j++) {
+                    Position p2{pos.x + dx * j, pos.y + dy * j};
+                    if (board.at(p2) == player) count++;
+                    else break;
+                }
+                break;
+            } else {
+                break;  // Blocked by opponent or edge
+            }
         }
         
-        // Vertical lines
-        for (int x = 0; x < BOARD_SIZE; x++) {
-            scanLine(board, x, 0, 0, 1, player, opponent, myScore, oppScore);
+        // Backward direction  
+        hitEmpty = false;
+        for (int i = 1; i <= 4; i++) {
+            Position p{pos.x - dx * i, pos.y - dy * i};
+            Cell c = board.at(p);
+            if (c == player) {
+                count++;
+            } else if (c == Cell::Empty && !hitEmpty) {
+                openEnds++;
+                hitEmpty = true;
+                for (int j = i + 1; j <= 4; j++) {
+                    Position p2{pos.x - dx * j, pos.y - dy * j};
+                    if (board.at(p2) == player) count++;
+                    else break;
+                }
+                break;
+            } else {
+                break;
+            }
         }
         
-        // Diagonals (top-left to bottom-right)
-        for (int x = 0; x < BOARD_SIZE; x++) {
-            scanLine(board, x, 0, 1, 1, player, opponent, myScore, oppScore);
-        }
-        for (int y = 1; y < BOARD_SIZE; y++) {
-            scanLine(board, 0, y, 1, 1, player, opponent, myScore, oppScore);
-        }
-        
-        // Anti-diagonals (top-right to bottom-left)
-        for (int x = 0; x < BOARD_SIZE; x++) {
-            scanLine(board, x, 0, -1, 1, player, opponent, myScore, oppScore);
-        }
-        for (int y = 1; y < BOARD_SIZE; y++) {
-            scanLine(board, BOARD_SIZE - 1, y, -1, 1, player, opponent, myScore, oppScore);
-        }
+        return {count, openEnds};
     }
     
-    void scanLine(const Board& board, int startX, int startY, int dx, int dy,
-                  Cell player, Cell opponent, float& myScore, float& oppScore) const {
-        // Extract line into array for easier pattern matching
+    float scorePattern(int count, int openEnds) const {
+        if (count >= 5) return m_weights->five;
+        
+        if (count == 4) {
+            if (openEnds >= 2) return m_weights->openFour;
+            if (openEnds == 1) return m_weights->closedFour;
+            return m_weights->closedFour * 0.5f;  // Blocked both ends but still threat
+        }
+        
+        if (count == 3) {
+            if (openEnds >= 2) return m_weights->openThree;
+            if (openEnds == 1) return m_weights->closedThree;
+            return 0.0f;  // Blocked, no value
+        }
+        
+        if (count == 2) {
+            if (openEnds >= 2) return m_weights->openTwo;
+            if (openEnds == 1) return m_weights->closedTwo;
+            return 0.0f;
+        }
+        
+        return 0.0f;
+    }
+    
+    LinePatterns countAllPatterns(const Board& board, Cell player) const {
+        LinePatterns patterns;
+        Cell opponent = (player == Cell::Black) ? Cell::White : Cell::Black;
+        
+        // Scan all lines on the board
+        // Horizontal
+        for (int y = 0; y < BOARD_SIZE; y++) {
+            patterns.add(scanLine(board, 0, y, 1, 0, player, opponent));
+        }
+        // Vertical
+        for (int x = 0; x < BOARD_SIZE; x++) {
+            patterns.add(scanLine(board, x, 0, 0, 1, player, opponent));
+        }
+        // Diagonal (top-left to bottom-right)
+        for (int x = 0; x < BOARD_SIZE; x++) {
+            patterns.add(scanLine(board, x, 0, 1, 1, player, opponent));
+        }
+        for (int y = 1; y < BOARD_SIZE; y++) {
+            patterns.add(scanLine(board, 0, y, 1, 1, player, opponent));
+        }
+        // Anti-diagonal
+        for (int x = 0; x < BOARD_SIZE; x++) {
+            patterns.add(scanLine(board, x, 0, -1, 1, player, opponent));
+        }
+        for (int y = 1; y < BOARD_SIZE; y++) {
+            patterns.add(scanLine(board, BOARD_SIZE - 1, y, -1, 1, player, opponent));
+        }
+        
+        return patterns;
+    }
+    
+    LinePatterns scanLine(const Board& board, int startX, int startY,
+                          int dx, int dy, Cell player, Cell opponent) const {
+        LinePatterns patterns;
+        
+        // Build array of cells in this line
         std::array<Cell, BOARD_SIZE> line;
         int len = 0;
-        
         int x = startX, y = startY;
-        while (x >= 0 && x < BOARD_SIZE && y >= 0 && y < BOARD_SIZE) {
+        while (x >= 0 && x < BOARD_SIZE && y >= 0 && y < BOARD_SIZE && len < BOARD_SIZE) {
             line[len++] = board.at(x, y);
             x += dx;
             y += dy;
         }
         
-        if (len < 5) return;
+        if (len < 5) return patterns;
         
-        // Scan for patterns using sliding window
-        for (int i = 0; i <= len - 5; i++) {
-            analyzeWindow(line.data() + i, std::min(5, len - i), player, opponent, myScore, oppScore);
+        // Scan with sliding window, looking for patterns
+        int i = 0;
+        while (i < len) {
+            // Skip empty and opponent cells
+            if (line[i] != player) {
+                i++;
+                continue;
+            }
+            
+            // Found a player stone - count the pattern
+            int count = 0;
+            int gaps = 0;
+            int start = i;
+            
+            // Count consecutive (with up to 1 gap) player stones
+            bool inGap = false;
+            int end = i;
+            for (int j = i; j < len && j < i + 6; j++) {
+                if (line[j] == player) {
+                    count++;
+                    end = j;
+                    inGap = false;
+                } else if (line[j] == Cell::Empty && !inGap && count > 0) {
+                    gaps++;
+                    inGap = true;
+                    if (gaps > 1) break;
+                } else if (line[j] == opponent) {
+                    break;
+                } else if (inGap && line[j] == Cell::Empty) {
+                    break;  // Two gaps
+                }
+            }
+            
+            if (count < 2) {
+                i++;
+                continue;
+            }
+            
+            // Check open ends
+            int openEnds = 0;
+            if (start > 0 && line[start - 1] == Cell::Empty) openEnds++;
+            if (end < len - 1 && line[end + 1] == Cell::Empty) openEnds++;
+            
+            // Categorize pattern
+            if (count >= 5) patterns.fives++;
+            else if (count == 4) {
+                if (openEnds == 2 && gaps == 0) patterns.openFours++;
+                else patterns.closedFours++;
+            }
+            else if (count == 3) {
+                if (openEnds == 2 && gaps == 0) patterns.openThrees++;
+                else if (openEnds >= 1) patterns.closedThrees++;
+            }
+            else if (count == 2 && openEnds == 2 && gaps == 0) {
+                patterns.openTwos++;
+            }
+            
+            // Move past this pattern
+            i = end + 1;
         }
-    }
-    
-    void analyzeWindow(const Cell* cells, int len, Cell player, Cell opponent,
-                       float& myScore, float& oppScore) const {
-        // Count player and opponent stones in window of 5
-        int playerCount = 0;
-        int opponentCount = 0;
         
-        for (int i = 0; i < 5 && i < len; i++) {
-            if (cells[i] == player) playerCount++;
-            else if (cells[i] == opponent) opponentCount++;
-        }
-        
-        // If both have stones, no threat possible in this window
-        if (playerCount > 0 && opponentCount > 0) return;
-        
-        // Score based on count
-        if (playerCount > 0) {
-            myScore += scoreForCount(playerCount, len >= 5);
-        }
-        if (opponentCount > 0) {
-            oppScore += scoreForCount(opponentCount, len >= 5);
-        }
-    }
-    
-    float scoreForCount(int count, bool hasSpace) const {
-        if (!hasSpace) return 0.0f;
-        
-        switch (count) {
-            case 5: return m_weights->five;
-            case 4: return m_weights->closedFour;  // Simplified - not checking open/closed
-            case 3: return m_weights->closedThree;
-            case 2: return m_weights->closedTwo;
-            default: return 0.0f;
-        }
+        return patterns;
     }
     
     float evaluatePosition(const Board& board, Cell player) const {
@@ -151,55 +329,11 @@ private:
         for (int y = 0; y < BOARD_SIZE; y++) {
             for (int x = 0; x < BOARD_SIZE; x++) {
                 if (board.at(x, y) == player) {
-                    // Center bonus
                     float pdx = x - BOARD_SIZE / 2.0f;
                     float pdy = y - BOARD_SIZE / 2.0f;
                     float dist = std::sqrt(pdx * pdx + pdy * pdy);
-                    score += (BOARD_SIZE / 2.0f - dist) * m_weights->centerBonus * 0.01f;
+                    score += (BOARD_SIZE / 2.0f - dist) * m_weights->centerBonus;
                 }
-            }
-        }
-        
-        return score;
-    }
-    
-    float evaluatePatternsThroughPos(const Board& board, Position pos, Cell player) const {
-        float score = 0.0f;
-        
-        // Check all 4 directions through this position
-        constexpr int dx[] = {1, 0, 1, 1};
-        constexpr int dy[] = {0, 1, 1, -1};
-        
-        for (int dir = 0; dir < 4; dir++) {
-            int count = 1;  // Count this position as if player placed here
-            int openEnds = 0;
-            
-            // Forward
-            for (int i = 1; i < 5; i++) {
-                Cell c = board.at(pos.x + dx[dir] * i, pos.y + dy[dir] * i);
-                if (c == player) count++;
-                else if (c == Cell::Empty) { openEnds++; break; }
-                else { break; }
-            }
-            
-            // Backward
-            for (int i = 1; i < 5; i++) {
-                Cell c = board.at(pos.x - dx[dir] * i, pos.y - dy[dir] * i);
-                if (c == player) count++;
-                else if (c == Cell::Empty) { openEnds++; break; }
-                else { break; }
-            }
-            
-            // Score based on pattern
-            if (count >= 5) score += m_weights->five;
-            else if (count == 4) {
-                score += (openEnds == 2) ? m_weights->openFour : m_weights->closedFour;
-            }
-            else if (count == 3) {
-                score += (openEnds == 2) ? m_weights->openThree : m_weights->closedThree;
-            }
-            else if (count == 2) {
-                score += (openEnds == 2) ? m_weights->openTwo : m_weights->closedTwo;
             }
         }
         

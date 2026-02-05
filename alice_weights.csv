@@ -1,0 +1,13 @@
+# Bot weights configuration
+five,100000
+openFour,50000
+closedFour,5000
+openThree,2000
+closedThree,200
+openTwo,50
+closedTwo,5
+defenseFactor,0.95
+centerBonus,3
+connectivityBonus,1
+maxDepth,4
+beamWidth,12

@@ -12,6 +12,7 @@
 #include "../common/protocol.h"
 #include "weights.h"
 #include "evaluator.h"
+#include "threats.h"
 
 namespace Gomoku {
 
@@ -99,9 +100,28 @@ private:
     Position think() {
         std::cout << "[" << m_name << "] Thinking (depth " << m_weights.maxDepth << ")...\n";
         
+        Cell opponent = (m_myColor == Cell::Black) ? Cell::White : Cell::Black;
+        
         // First move: play center
         if (m_board.moveCount() == 0) {
             return {BOARD_SIZE / 2, BOARD_SIZE / 2};
+        }
+        
+        // CRITICAL: Check for immediate winning moves first
+        auto myWins = m_threats.findWinningMoves(m_board, m_myColor);
+        if (!myWins.empty()) {
+            std::cout << "[" << m_name << "] Found winning move!\n";
+            return myWins[0];
+        }
+        
+        // CRITICAL: Check if opponent has winning moves - must block!
+        auto oppWins = m_threats.findWinningMoves(m_board, opponent);
+        if (!oppWins.empty()) {
+            std::cout << "[" << m_name << "] Must block opponent's winning move at " 
+                      << oppWins[0].x << " " << oppWins[0].y << "\n";
+            // If opponent has multiple winning moves, we're probably lost,
+            // but block one anyway
+            return oppWins[0];
         }
         
         // Generate candidate moves
@@ -118,10 +138,10 @@ private:
             }
         }
         
-        // Score and sort candidates
+        // Score candidates with improved threat-aware evaluation
         std::vector<std::pair<float, Position>> scored;
         for (Position p : candidates) {
-            float score = m_evaluator.evaluateMove(m_board, p, m_myColor);
+            float score = evaluateMoveWithThreats(p);
             scored.push_back({score, p});
         }
         
@@ -163,6 +183,41 @@ private:
         return bestMove;
     }
     
+    // Evaluate a move considering both offensive and defensive threats
+    float evaluateMoveWithThreats(Position pos) const {
+        float score = 0.0f;
+        Cell opponent = (m_myColor == Cell::Black) ? Cell::White : Cell::Black;
+        
+        // Check what threats we create
+        ThreatLevel myThreat = m_threats.evaluatePosition(m_board, pos, m_myColor);
+        ThreatLevel oppThreat = m_threats.evaluatePosition(m_board, pos, opponent);
+        
+        // Score based on threats we create
+        score += threatToScore(myThreat);
+        
+        // Score based on threats we block (slightly less than creating our own)
+        score += threatToScore(oppThreat) * m_weights.defenseFactor * 0.9f;
+        
+        // Add positional evaluation
+        score += m_evaluator.evaluateMove(m_board, pos, m_myColor) * 0.1f;
+        
+        return score;
+    }
+    
+    float threatToScore(ThreatLevel level) const {
+        switch (level) {
+            case ThreatLevel::Five:       return m_weights.five;
+            case ThreatLevel::OpenFour:   return m_weights.openFour;
+            case ThreatLevel::SplitFour:  return m_weights.closedFour * 1.5f;
+            case ThreatLevel::ClosedFour: return m_weights.closedFour;
+            case ThreatLevel::BrokenThree: return m_weights.openThree * 0.8f;
+            case ThreatLevel::OpenThree:  return m_weights.openThree;
+            case ThreatLevel::ClosedThree: return m_weights.closedThree;
+            case ThreatLevel::Two:        return m_weights.openTwo;
+            default:                      return 0.0f;
+        }
+    }
+    
     float minimax(Board& board, int depth, float alpha, float beta, bool maximizing) {
         GameResult result = board.checkResult();
         
@@ -183,16 +238,52 @@ private:
             return m_evaluator.evaluate(board, m_myColor);
         }
         
+        Cell currentPlayer = board.currentPlayer();
+        Cell opponent = (currentPlayer == Cell::Black) ? Cell::White : Cell::Black;
+        
+        // Check for immediate wins for current player
+        auto wins = m_threats.findWinningMoves(board, currentPlayer);
+        if (!wins.empty()) {
+            // Current player can win - this is great if maximizing (our turn),
+            // terrible if minimizing (opponent's turn)
+            bool isOurTurn = (currentPlayer == m_myColor);
+            return isOurTurn ? m_weights.five : -m_weights.five;
+        }
+        
+        // Check if opponent has winning threats that must be blocked
+        auto oppWins = m_threats.findWinningMoves(board, opponent);
+        if (!oppWins.empty()) {
+            // Must block - only consider blocking moves
+            std::vector<Position> candidates;
+            for (const auto& blockPos : oppWins) {
+                candidates.push_back(blockPos);
+            }
+            
+            // If multiple winning moves for opponent, we're losing
+            if (candidates.size() > 1) {
+                bool isOurTurn = (currentPlayer == m_myColor);
+                return isOurTurn ? -m_weights.five * 0.9f : m_weights.five * 0.9f;
+            }
+            
+            // Single forced move
+            board.applyMove(candidates[0]);
+            float value = minimax(board, depth - 1, alpha, beta, !maximizing);
+            undoMove(board);
+            return value;
+        }
+        
         auto candidates = generateCandidatesFor(board);
         if (candidates.empty()) {
             return m_evaluator.evaluate(board, m_myColor);
         }
         
-        // Simple move ordering based on quick eval
-        Cell currentPlayer = board.currentPlayer();
+        // Move ordering: prioritize moves that create threats
         std::vector<std::pair<float, Position>> scored;
         for (Position p : candidates) {
-            float score = m_evaluator.evaluateMove(board, p, currentPlayer);
+            float score = 0.0f;
+            ThreatLevel threat = m_threats.evaluatePosition(board, p, currentPlayer);
+            score += threatToScore(threat);
+            score += m_evaluator.evaluateMove(board, p, currentPlayer) * 0.1f;
             scored.push_back({score, p});
         }
         std::sort(scored.begin(), scored.end(), [](auto& a, auto& b) {
@@ -275,6 +366,7 @@ private:
     std::string m_name;
     BotWeights m_weights;
     Evaluator m_evaluator;
+    ThreatDetector m_threats;
     Board m_board;
     Cell m_myColor = Cell::Black;
 };
