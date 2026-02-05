@@ -12,9 +12,15 @@ Gomoku (Five in a Row) tournament system written in C++23. This is a header-only
 
 ## Build & Run
 
-Build the project:
+Build the project (Release mode recommended for 10x speedup):
 ```bash
-cmake -B build
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+```
+
+Debug build (slower, useful for development):
+```bash
+cmake -B build -DCMAKE_BUILD_TYPE=Debug
 cmake --build build
 ```
 
@@ -76,11 +82,18 @@ Bot evaluation pipeline (`bot/` directory):
 5. **Randomization** (`bot.h`) - Uses `std::mt19937` RNG for tie-breaking to create game variety
 
 **Bot Decision-Making Priority** (`think()` method):
-1. **Win immediately** - Play move that completes 5 in a row
-2. **Create open four** - Play move that creates _XXXX_ pattern (unstoppable, wins next turn)
-3. **Block opponent's win** - Block move that would complete opponent's 5 in a row
-4. **Block opponent's open four** - Block move that would create opponent's _XXXX_ pattern
-5. **Minimax search** - Evaluate top candidates (limited by `beamWidth`) using depth-limited minimax
+
+*Hardcoded Absolute Priorities (must-do moves):*
+1. **Make five** - Complete 5 in a row (immediate win)
+2. **Block opponent's five** - Block opponent's immediate winning move
+3. **Block opponent's closed/split four** - Block XXXX_ or XXX_X patterns (opponent wins next turn if not blocked)
+
+*Weight-Driven Decisions (everything else emerges from evaluation + minimax):*
+- Creating open four (_XXXX_) - valued at 95% of winning (openFour weight)
+- Creating forks (double open three) - detected as multiple high-value patterns
+- Blocking opponent's threats - weighted by pattern score × defenseFactor
+- Positional play - center bonus, connectivity bonus
+- All decisions come from minimax evaluation using configured weights
 
 **Key Tactical Features**:
 - Detects and blocks "open four" threats (_XXXX_) which are winning because opponent cannot block both ends
@@ -88,12 +101,28 @@ Bot evaluation pipeline (`bot/` directory):
 - Random tie-breaking: adds small noise to scores and randomly selects among moves within 0.1 score
 - Opening variation: first move plays center ±1 cell randomly
 
+**Current Strengths** (as of 2026-02-05):
+- Games are varied and unique (proper randomization)
+- Tactically competent at blocking critical threats
+- Weight-driven architecture enables optimization
+- Both players can win, draws possible
+- Defensive play is strong
+
 **Known Limitations**:
-- **Shallow search**: Default depth 4 minimax only looks 4 moves ahead, limiting strategic planning
-- **Clustering behavior**: Candidate generation only considers moves within 2 cells of existing stones, leading to clustered play
-- **Tactical but not strategic**: Bots handle immediate threats well but lack long-term positional planning
+- **Many draws** (~67% in recent tests) - possibly too defensive with defenseFactor=1.1
+- **Shallow search**: Depth 4 minimax limits strategic planning (depth 5+ too slow without Release build)
+- **Clustering behavior**: Candidate generation only within 2 cells of existing stones
+- **No fork detection**: Double open three patterns not specifically detected (rely on weights)
+- **Possible double-counting**: Pattern detection may count overlapping patterns
 - **No opening book**: No knowledge of standard Gomoku opening patterns
-- To improve: increase `maxDepth` (slower but smarter), tune pattern weights, or expand candidate generation range
+
+**To Improve**:
+- Tune defenseFactor (try 1.0 or 0.95 for more aggressive play)
+- Add explicit fork detection and blocking
+- Verify pattern detection doesn't double-count
+- Widen candidate generation or use smarter heuristics
+- Use genetic algorithm or other optimization for weight tuning
+- Increase maxDepth with Release build (-DCMAKE_BUILD_TYPE=Release)
 
 ### Bot Configuration
 
@@ -115,3 +144,22 @@ Create default weight files:
 - Move generation uses proximity heuristic (within 2 cells of existing stones)
 - Minimax forced response: when opponent has winning threat, only blocking moves are considered
 - No global state: all game state flows through Connection messages or is local to Board objects
+- Weight architecture: Only ratios matter, `five` is fixed reference point
+- Randomness: Uses `std::mt19937` with random_device seeding for game variety
+
+## Future Development Plans
+
+**Planned Features:**
+- **gRPC integration** - Network play support
+- **Google Test** - Unit tests for pattern detection, threat detection, game logic
+- **SDL3 GUI** - Graphical interface for human vs bot gameplay
+- **Genetic Algorithm** - Weight optimization for bot intelligence
+  - Alternative: Simplex optimization (implementation available in `/home/dev/simplex/`)
+  - Challenge: Noisy objective function, self-play problem, ~200-500 games per evaluation needed
+  - Fix some weights (five, openFour), optimize remaining ~10 parameters
+- **Fork Detection** - Explicit detection of double open three patterns (offensive and defensive)
+- **Pattern Detection Improvements** - Verify no double-counting, better threat recognition
+- **Balance Tuning** - Reduce draws by adjusting defenseFactor and pattern weights
+
+**Session History:**
+- See `2026-02-05-summary.txt` for detailed development log

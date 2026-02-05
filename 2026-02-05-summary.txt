@@ -1,0 +1,232 @@
+===========================================
+Gomoku Bot Development - Session Summary
+Date: 2026-02-05
+===========================================
+
+## Initial Problem
+
+The Gomoku bots had several critical issues:
+1. **Complete determinism** - All games were identical (100% same moves every time)
+2. **Poor tactical play** - Bots couldn't block open four threats
+3. **Weird gameplay** - Moves didn't make tactical sense
+4. **Always same winner** - No variety in outcomes
+
+Root causes:
+- No randomness in move selection (deterministic tie-breaking)
+- Missing open four detection in blocking logic
+- Buggy gap-handling in pattern detection
+- Hardcoded logic overriding weight-based evaluation
+
+## Changes Made
+
+### 1. Added Randomness (Commit 7fa2451)
+- Added std::mt19937 RNG to Bot class with proper per-bot seeding
+- Random tie-breaking when multiple moves have equal scores
+- Small random noise (-0.01 to +0.01) added to candidate scores
+- Epsilon-based tie-breaking (moves within 0.1 score considered equal)
+- Opening variation: first move plays center ±1 cell randomly
+
+Results: Games now varied, both players can win, draws possible
+
+### 2. Added Open Four Detection (Commit 07f1be9)
+- Implemented createsOpenFour() to detect _XXXX_ patterns
+- Added offensive: bot creates open fours as winning threats
+- Added defensive: bot blocks opponent's open fours
+- Fixed major tactical weakness
+
+Issue discovered: Blocking open four is pointless (game already lost)
+User insight: Only need to detect to CREATE, not block
+
+### 3. Refactored Architecture (Commit e31e335)
+
+**Changed from hardcoded logic to weight-driven decisions:**
+
+OLD Architecture:
+```
+if (can make five) → return
+if (can make open four) → return        ← HARDCODED
+if (opponent can make five) → block
+if (opponent can make open four) → block ← HARDCODED (and pointless!)
+else → minimax with weights
+```
+
+NEW Architecture (per user's intuition):
+```
+Hardcoded (absolute priorities):
+  1. Make five (immediate win)
+  2. Block opponent's five
+  3. Block opponent's closed/split four (they win next turn)
+
+Weight-driven (everything else emerges from evaluation):
+  - Creating open four
+  - Creating forks (double open three)
+  - Blocking open three
+  - etc.
+```
+
+Benefits:
+- Weights control strategy, not overridden by hardcoded rules
+- Enables weight optimization (simplex, genetic algorithms, etc.)
+- More flexible and tunable
+
+### 4. Updated Weights
+
+Based on Gomoku tactical priorities:
+
+```
+Pattern Weights:
+  five:        100000 (reference point)
+  openFour:    95000  (was 50000) - nearly winning
+  closedFour:  10000  (was 5000)  - must block or lose next turn
+  openThree:   4000   (was 2000)  - important for forks
+  closedThree: 500    (was 200)
+  openTwo:     100    (was 50)
+  closedTwo:   10     (was 5)
+
+Strategy:
+  defenseFactor: 1.1  (was 0.95) - defense more valued than offense
+
+Search:
+  maxDepth:    4      (was 4, tried 5 but too slow in debug mode)
+  beamWidth:   12     (was 12)
+```
+
+Rationale:
+- openFour close to five because it's almost a guaranteed win
+- Two openThrees (fork) = 8000, less than closedFour (10000) individually
+- defenseFactor > 1.0 makes blocking more important than creating
+
+### 5. Added Closed/Split Four Detection
+
+New threat detection functions:
+- `findClosedFourMoves()` - finds all positions creating XXXX_ or XXX_X
+- `createsClosedOrSplitFour()` - detects patterns with one gap or one blocked end
+- These are "must block" situations (opponent wins next turn if not blocked)
+
+### 6. Build Optimization
+
+- Compiled in Release mode: `cmake -B build -DCMAKE_BUILD_TYPE=Release`
+- ~10x speedup: 4 games in 49 seconds (vs timing out in debug)
+- Enables deeper search if needed
+
+## Current State
+
+**Strengths:**
+- ✅ Games are varied and unique (randomness working)
+- ✅ Both players can win
+- ✅ Tactically competent (blocks critical threats)
+- ✅ Defensive play is strong
+- ✅ Weight-driven architecture enables optimization
+
+**Weaknesses:**
+- ⚠️ Many draws (4 out of 6 games) - possibly too defensive
+- ⚠️ Clustering behavior - moves within 2 cells of existing stones only
+- ⚠️ Depth 4 minimax limits strategic planning
+- ⚠️ No fork detection yet (double open three pattern)
+- ⚠️ Pattern detection might double-count or miss some patterns
+
+**Observations:**
+- Draws suggest either excellent defensive play OR overly conservative strategy
+- High defenseFactor (1.1) might make bots too defensive
+- Bots frequently block "opponent's four" which is good
+- Need to verify pattern detection doesn't double-count (e.g., _XXXX_ as both open four AND open threes)
+
+## User's Tactical Intuition
+
+Priority should be (and mostly is now):
+1. Make five ✅
+2. Block opponent's five next move ✅
+3. Make open four ✅ (weight-driven now)
+4. Block opponent's open three ❌ (not specifically detected, weight-driven)
+5. Complete fork (double open three) ❌ (not detected)
+6. Block opponent's fork ❌ (not detected)
+
+Key insights:
+- Blocking open four is meaningless (game already lost)
+- Creating fork (two open threes) is more valuable than one closed four
+- Only ratios of weights matter (can fix some as reference points)
+- Pattern like x_ooox is not a real threat (blocked by opponent stone)
+
+## Future Plans (Tomorrow 2026-02-06)
+
+1. **gRPC integration** - for networked play
+2. **Google Test** - unit tests for pattern detection, threat detection
+3. **SDL3** - GUI for playing against human
+4. **Genetic Algorithm** - weight optimization
+   - User has simplex optimization in /home/dev/simplex/simplex.h
+   - But genetic/evolutionary might be better for noisy objective function
+   - Fix some weights (five, openFour), optimize ~10 remaining parameters
+   - Need large sample size (200-500 games) per evaluation to reduce noise
+   - Watch for self-play problem (need diverse opponents or fixed reference)
+
+5. **Pattern Detection Improvements**
+   - Verify no double-counting of patterns
+   - Add fork detection (creating two open threes with one move)
+   - Improve threat recognition (don't count x_ooox as real threat)
+
+6. **Weight Tuning**
+   - Reduce draws: maybe lower defenseFactor to 1.0 or 0.95
+   - Find balance between offense and defense
+   - Use optimization to discover good weight combinations
+
+## Git Commits
+
+```
+086395e initial commit
+8dbad6f multiple matches, algorithm change
+7fa2451 Fix gameplay issues: add randomness and improve pattern detection
+07f1be9 Add open four threat detection and blocking
+583eb82 Update CLAUDE.md with detailed bot AI documentation
+e31e335 Refactor bot priorities and update weights
+```
+
+## Technical Notes
+
+- Board: 19x19 (361 cells)
+- Full board = draw
+- Protocol: text-based (WELCOME, YOUR_TURN, MOVE, etc.)
+- Threading: separate threads for server, black bot, white bot
+- All communication through Connection abstraction (LocalConnection for in-process)
+- Pattern detection scans all four directions (horizontal, vertical, two diagonals)
+- Minimax uses alpha-beta pruning with beam search (top N candidates only)
+
+## Files Modified
+
+Core bot logic:
+- bot/bot.h - main decision-making, think() method, minimax
+- bot/evaluator.h - pattern scoring, position evaluation
+- bot/threats.h - threat detection (five, open four, closed four, split four)
+- bot/weights.h - weight loading from CSV
+
+Weight files:
+- default_weights.csv
+- alice_weights.csv (balanced)
+- bob_weights.csv (slightly more aggressive)
+
+Documentation:
+- CLAUDE.md - project documentation
+- 2026-02-05-summary.txt - this file
+
+## Lessons Learned
+
+1. **Randomness is essential** - Without it, identical bots play identical games
+2. **Hardcoded logic fights weights** - Let weights control strategy, only hardcode absolute musts
+3. **Gomoku tactics matter** - Open four, closed four, forks are critical patterns
+4. **Defensive play dominates** - When both bots block well, draws happen
+5. **Release builds matter** - 10x speedup enables deeper search
+6. **User intuition valuable** - Domain knowledge about Gomoku priorities guided architecture
+7. **Weight optimization needs care** - Noisy objective function, self-play problems, ratio invariance
+
+## Questions for Future Work
+
+- How to reduce draws while maintaining tactical strength?
+- Is defenseFactor 1.1 too high? Should it be 1.0 or 0.95?
+- Are patterns being double-counted in evaluation?
+- How to detect and value forks (double open three)?
+- What's the optimal depth/beamWidth tradeoff?
+- Can genetic algorithm find better weights than human intuition?
+- Should candidate generation be wider (currently 2 cells from existing stones)?
+
+===========================================
+End of Session Summary
+===========================================
