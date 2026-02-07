@@ -4,6 +4,8 @@
 #include <memory>
 #include <fstream>
 #include <sstream>
+#include <chrono>
+#include <ctime>
 
 #include "common/board.h"
 #include "common/connection.h"
@@ -13,6 +15,16 @@
 #include "client/ncurses_player.h"
 
 using namespace Gomoku;
+
+std::string timestamp() {
+    auto now = std::chrono::system_clock::now();
+    auto t = std::chrono::system_clock::to_time_t(now);
+    std::tm tm{};
+    localtime_r(&t, &tm);
+    std::ostringstream oss;
+    oss << std::put_time(&tm, "%Y%m%d_%H%M");
+    return oss.str();
+}
 
 GameResult runMatch(PlayerStats& black, PlayerStats& white, const std::string& replayFile, bool verbose) {
     auto [serverToBlack, blackToServer] = LocalConnection::createPair();
@@ -70,12 +82,13 @@ void runTournament(PlayerStats& player1, PlayerStats& player2, int gamesPerSide,
     std::cout << "Starting ELO: " << player1.elo << "\n\n";
 
     int matchNum = 0;
+    std::string ts = timestamp();
 
     // Player1 plays black N times
     std::cout << "--- " << player1.name << " as Black ---\n";
     for (int i = 0; i < gamesPerSide; i++) {
         std::ostringstream replayName;
-        replayName << "match_" << std::setfill('0') << std::setw(3) << matchNum
+        replayName << ts << "_match_" << std::setfill('0') << std::setw(3) << matchNum
                    << "_" << player1.name << "_vs_" << player2.name << ".txt";
 
         GameResult result = runMatch(player1, player2, replayName.str(), verbose);
@@ -98,7 +111,7 @@ void runTournament(PlayerStats& player1, PlayerStats& player2, int gamesPerSide,
     std::cout << "\n--- " << player2.name << " as Black ---\n";
     for (int i = 0; i < gamesPerSide; i++) {
         std::ostringstream replayName;
-        replayName << "match_" << std::setfill('0') << std::setw(3) << matchNum
+        replayName << ts << "_match_" << std::setfill('0') << std::setw(3) << matchNum
                    << "_" << player2.name << "_vs_" << player1.name << ".txt";
 
         GameResult result = runMatch(player2, player1, replayName.str(), verbose);
@@ -151,6 +164,11 @@ void runPlay(const std::string& botWeightsFile, bool humanPlaysWhite) {
     }
 
     Server server(std::move(serverBlack), std::move(serverWhite));
+
+    std::string humanColor = humanPlaysWhite ? "White" : "Black";
+    std::string replayFile = timestamp() + "_Player_vs_" + botName + ".txt";
+    server.setReplayFile(replayFile);
+
     Bot bot(std::move(botConn), botName);
     bot.setWeights(botWeights);
 
@@ -177,6 +195,7 @@ void runPlay(const std::string& botWeightsFile, bool humanPlaysWhite) {
     serverThread.join();
 
     std::cout.rdbuf(origCout);
+    std::cout << "Replay saved to " << replayFile << "\n";
 }
 
 void createDefaultWeightsFile(const std::string& filename, const std::string& name) {

@@ -8,6 +8,7 @@
 #include <thread>
 #include <cmath>
 #include <random>
+#include <optional>
 #include "../common/board.h"
 #include "../common/connection.h"
 #include "../common/protocol.h"
@@ -180,6 +181,13 @@ private:
             return pickRandom(oppFours);
         }
 
+        // Priority 6: Forced four sequence (unlimited depth)
+        auto forcedWin = tryForcedFourSequence(m_board, m_myColor);
+        if (forcedWin) {
+            std::cout << "[" << m_name << "] Forced win through fours!\n";
+            return *forcedWin;
+        }
+
         // === WEIGHT-DRIVEN EVALUATION (Everything else) ===
         // Reuse scan results instead of re-calling evaluatePosition
 
@@ -270,6 +278,58 @@ private:
         return score;
     }
     
+    // Search for forced win through chains of fours (unlimited depth)
+    // A closed/split four forces exactly one response. Follow these chains
+    // until the attacker wins or runs out of fours.
+    std::optional<Position> tryForcedFourSequence(const Board& board, Cell player, int depth = 0) {
+        if (depth > 50) return std::nullopt;
+        Cell opponent = (player == Cell::Black) ? Cell::White : Cell::Black;
+
+        for (int i = 0; i < BOARD_CELLS; i++) {
+            Position pos = Position::fromIndex(i);
+            if (!board.isEmpty(pos)) continue;
+            ThreatLevel level = m_threats.evaluatePosition(board, pos, player);
+            if (level != ThreatLevel::ClosedFour && level != ThreatLevel::SplitFour) continue;
+
+            Board testBoard = board;
+            testBoard.applyMove(pos);
+
+            if (testBoard.checkResult() != GameResult::Ongoing) return pos;
+
+            // Find cells that complete five (defender must block these)
+            std::vector<Position> completions;
+            for (int j = 0; j < BOARD_CELLS; j++) {
+                Position p = Position::fromIndex(j);
+                if (!testBoard.isEmpty(p)) continue;
+                if (m_threats.evaluatePosition(testBoard, p, player) >= ThreatLevel::Five)
+                    completions.push_back(p);
+            }
+
+            if (completions.size() > 1) return pos;  // Unblockable — two ways to win
+            if (completions.size() != 1) continue;
+
+            testBoard.applyMove(completions[0]);  // Defender forced block
+
+            if (testBoard.checkResult() != GameResult::Ongoing) continue;
+
+            // Check defender's block didn't create a counter-five
+            bool counterThreat = false;
+            for (int j = 0; j < BOARD_CELLS; j++) {
+                Position p = Position::fromIndex(j);
+                if (!testBoard.isEmpty(p)) continue;
+                if (m_threats.evaluatePosition(testBoard, p, opponent) >= ThreatLevel::Five) {
+                    counterThreat = true;
+                    break;
+                }
+            }
+            if (counterThreat) continue;
+
+            // Recurse: can attacker create another four?
+            if (tryForcedFourSequence(testBoard, player, depth + 1)) return pos;
+        }
+        return std::nullopt;
+    }
+
     float threatToScore(ThreatLevel level) const {
         switch (level) {
             case ThreatLevel::Five:       return m_weights.five;
