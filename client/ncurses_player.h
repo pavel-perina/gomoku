@@ -68,7 +68,7 @@ private:
         if (has_colors()) {
             start_color();
             use_default_colors();
-            init_pair((int)Color::BlackPiece, COLOR_BLUE, -1);
+            init_pair((int)Color::BlackPiece, COLOR_GREEN, -1);
             init_pair((int)Color::WhitePiece, COLOR_RED, -1);
             init_pair((int)Color::LastMove, COLOR_YELLOW, -1);
             init_pair((int)Color::Cursor, COLOR_WHITE, COLOR_GREEN);

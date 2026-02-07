@@ -9,9 +9,9 @@ namespace Gomoku {
 enum class ThreatLevel {
     None = 0,
     Two = 1,          // Two in a row with space
-    OpenThree = 2,    // _XXX_ - very dangerous
-    ClosedThree = 3,  // OXXX_ or _XXXO
-    BrokenThree = 4,  // XX_X_ or _X_XX with potential
+    ClosedThree = 2,  // OXXX_ or _XXXO
+    BrokenThree = 3,  // XX_X_ or _X_XX with potential
+    OpenThree = 4,    // _XXX_ - very dangerous
     ClosedFour = 5,   // XXXX_ or _XXXX - must block
     SplitFour = 6,    // XXX_X, XX_XX, X_XXX - must block
     OpenFour = 7,     // _XXXX_ - unstoppable
@@ -385,7 +385,8 @@ private:
         }
         
         if (total == 3) {
-            if (isOpen) return ThreatLevel::OpenThree;
+            if (isOpen && totalGaps == 0) return ThreatLevel::OpenThree;
+            if (totalGaps >= 1) return ThreatLevel::BrokenThree;
             if (isSemiOpen) return ThreatLevel::ClosedThree;
         }
         

@@ -1,0 +1,159 @@
+===========================================
+Gomoku Bot Development - Session Summary
+Date: 2026-02-07 (v1.0 Release)
+===========================================
+
+## Goals
+
+1. Add subcommand architecture (battle/play) to CLI
+2. Implement ncurses-based human player for interactive play
+3. Extract results/ELO tracking into reusable module
+4. Fix bot AI issues discovered during human playtesting
+
+## Changes Made
+
+### 1. Subcommand Architecture + ncurses Player (Commit e53b926)
+
+**CLI restructured into subcommands:**
+- `./gomoku battle` — bot vs bot tournament (was the only mode)
+- `./gomoku play` — human vs bot via ncurses (new)
+- `./gomoku --create-weights` — generate default CSV files
+
+**New files:**
+- `client/ncurses_player.h` — ncurses human player speaking Connection/protocol
+- `common/results.h` — extracted ELO/stats tracking (reusable for future optimizer)
+
+**Other changes:**
+- `bot/weights.h` — added `name` field to CSV format
+- `CMakeLists.txt` — linked ncurses
+- CSV files — added `name,Alice` / `name,Bob` / `name,Default`
+- Player names loaded from config, no longer hardcoded
+
+### 2. Fix Open Pattern Misdetection (Commit 1a8e598)
+
+**Root cause:** In both `threats.h` and `evaluator.h`, trailing empty cells
+after consecutive stones were counted as "gaps" (split patterns like XX_X)
+instead of open ends (like XX_).
+
+**Impact:** Open threes `_XXX_` classified as closed threes — undervalued
+by 12x (6000 vs 500). Both offense and defense affected.
+
+**Fix:** Only count an empty as a gap if there's a player stone on the
+other side. Otherwise it's an open end.
+
+### 3. ThreatLevel Enum Ordering Fix (This session)
+
+**Bug:** Enum had `OpenThree = 2, ClosedThree = 3`. Since `evaluatePosition()`
+picks max enum value across directions, closed three beat open three.
+
+**Fix:** Reordered to `ClosedThree = 2, BrokenThree = 3, OpenThree = 4`.
+
+### 4. BrokenThree Detection (This session)
+
+**Problem:** Split three patterns like `oo_o` were never detected as
+BrokenThree (dead code). They fell through to ClosedThree (score 500)
+instead of BrokenThree (score 4800).
+
+**Fix:** Added detection: total == 3 with gap returns BrokenThree.
+
+### 5. Fork Detection: Double Open Three (This session)
+
+**Problem:** Evaluator detected closed-four + open-three forks but not
+two-open-three forks. Two open threes is winning (opponent can only
+block one, the other becomes open four).
+
+**Fix:** Added `myOpenThrees >= 2` to fork detection in both
+`evaluate()` and `evaluateMove()`.
+
+### 6. Priority Chain Overhaul (This session)
+
+**Problem:** The hardcoded Priority 3 (block opponent's closed/split four)
+fired for `xooo___` patterns, preempting ALL weight-driven evaluation.
+Bot would block a mere closed three extension instead of:
+- Creating its own open four (basically winning)
+- Blocking opponent's open three (far more dangerous)
+
+**Old priorities:**
+```
+1. Make five
+2. Block opponent's five
+3. Block opponent's closed/split four  <-- everything else skipped
+   (then weight-driven)
+```
+
+**New priorities:**
+```
+1. Make five (immediate win)
+2. Block opponent's five (immediate loss)
+3. Create own open four (unstoppable — both ends open)
+4. Block opponent's open four creation (unstoppable if formed)
+5. Block opponent's closed/split four (they win next turn)
+   (then weight-driven)
+```
+
+### 7. UI: Green Bot Pieces (This session)
+
+Changed bot pieces from blue to green in ncurses for better visibility.
+
+## Bugs Found and Fixed
+
+| Bug | Impact | Fix |
+|-----|--------|-----|
+| Trailing empty = gap | Open patterns scored as closed (12x undervalue) | Check for stones after empty |
+| ThreatLevel enum order | ClosedThree > OpenThree in comparisons | Reorder enum values |
+| BrokenThree dead code | Split threes scored as closed threes | Add detection for total==3 with gap |
+| No double-open-three fork | Bot missed two-open-three winning combos | Add to fork detection |
+| Priority 3 too aggressive | Blocked closed three over creating open four | Add open four priorities before closed four |
+
+## Current State (v1.0)
+
+**Strengths:**
+- Hard to beat in human play (tested extensively via ncurses)
+- Strong offensive: creates open fours and forks proactively
+- Strong defensive: prioritizes threats by actual severity
+- Decisive games — fewer draws than before
+- Clean architecture: subcommands, reusable results module
+
+**Remaining Limitations:**
+- No space awareness (scores threats in lines too short for five)
+- Depth 4 search limits long-range planning
+- Candidate generation only within 2 cells of existing stones
+- No opening book
+
+## Git Commits (This Session)
+
+```
+e53b926 Add subcommand architecture and ncurses human player
+1a8e598 Fix open pattern misdetection — bot is now annoyingly defensive
+(pending) Fix priority chain, threat ordering, fork detection, split three — v1.0
+```
+
+## Files Modified
+
+New:
+- client/ncurses_player.h — ncurses human player
+- common/results.h — ELO/stats tracking module
+- 2026-02-07-summary.txt — this file
+
+Modified:
+- main.cpp — subcommand architecture (battle/play)
+- bot/bot.h — priority chain overhaul (5 levels)
+- bot/threats.h — enum reorder, BrokenThree detection, open end fix
+- bot/evaluator.h — fork detection, open end fix in scanLine
+- bot/weights.h — name field in CSV
+- CMakeLists.txt — ncurses linking
+- CLAUDE.md — updated documentation
+- default_weights.csv — tuned weights
+- alice_weights.csv, bob_weights.csv — added name field
+
+## Lessons Learned
+
+1. **Enum ordering matters** — Using enum values for comparison means ordering must match severity
+2. **Hardcoded priorities need careful ordering** — Blocking a closed three preempted creating an open four
+3. **Playtesting reveals bugs** — Human play found issues bot-vs-bot missed
+4. **Open ends vs gaps** — Trailing empties after stones are ends, not gaps. Fundamental pattern detection error.
+5. **Dead code = missing feature** — BrokenThree existed but was never returned
+
+===========================================
+End of Session Summary
+===========================================

@@ -47,11 +47,13 @@ public:
         if (myPatterns.openFours > 0) return m_weights->five * 0.9f;
         if (oppPatterns.openFours > 0) return -m_weights->five * 0.9f;
         
-        // Double threats (two closed fours, or closed four + open three)
-        int myDoubleThreat = (myPatterns.closedFours >= 2) || 
-                            (myPatterns.closedFours >= 1 && myPatterns.openThrees >= 1);
-        int oppDoubleThreat = (oppPatterns.closedFours >= 2) || 
-                             (oppPatterns.closedFours >= 1 && oppPatterns.openThrees >= 1);
+        // Double threats (two closed fours, closed four + open three, or two open threes)
+        int myDoubleThreat = (myPatterns.closedFours >= 2) ||
+                            (myPatterns.closedFours >= 1 && myPatterns.openThrees >= 1) ||
+                            (myPatterns.openThrees >= 2);
+        int oppDoubleThreat = (oppPatterns.closedFours >= 2) ||
+                             (oppPatterns.closedFours >= 1 && oppPatterns.openThrees >= 1) ||
+                             (oppPatterns.openThrees >= 2);
         
         if (myDoubleThreat && !oppDoubleThreat) return m_weights->five * 0.8f;
         if (oppDoubleThreat && !myDoubleThreat) return -m_weights->five * 0.8f;
@@ -116,13 +118,13 @@ public:
             else if (oppCount == 3 && oppOpenEnds == 2) oppOpenThrees++;
         }
         
-        // Bonus for creating double threats
-        if (myClosedFours >= 2 || (myClosedFours >= 1 && myOpenThrees >= 1)) {
-            score += m_weights->openFour;  // This is very strong
+        // Bonus for creating double threats (forks)
+        if (myClosedFours >= 2 || (myClosedFours >= 1 && myOpenThrees >= 1) || myOpenThrees >= 2) {
+            score += m_weights->openFour;
         }
-        
+
         // Bonus for blocking double threats
-        if (oppClosedFours >= 2 || (oppClosedFours >= 1 && oppOpenThrees >= 1)) {
+        if (oppClosedFours >= 2 || (oppClosedFours >= 1 && oppOpenThrees >= 1) || oppOpenThrees >= 2) {
             score += m_weights->openFour * 0.5f;
         }
         

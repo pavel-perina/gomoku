@@ -105,12 +105,14 @@ Bot evaluation pipeline (`bot/` directory):
 *Hardcoded Absolute Priorities (must-do moves):*
 1. **Make five** - Complete 5 in a row (immediate win)
 2. **Block opponent's five** - Block opponent's immediate winning move
-3. **Block opponent's closed/split four** - Block XXXX_ or XXX_X patterns (opponent wins next turn if not blocked)
+3. **Create own open four** - _XXXX_ is unstoppable (opponent can't block both ends)
+4. **Block opponent's open four creation** - Must prevent _XXXX_ from being formed
+5. **Block opponent's closed/split four** - Block XXXX_ or XXX_X patterns (opponent wins next turn if not blocked)
 
 *Weight-Driven Decisions (everything else emerges from evaluation + minimax):*
-- Creating open four (_XXXX_) - valued at 95% of winning (openFour weight)
-- Creating forks (double open three) - detected as multiple high-value patterns
+- Creating forks (double open three or closed four + open three) - detected as winning combinations
 - Blocking opponent's threats - weighted by pattern score × defenseFactor
+- Split three patterns (XX_X) - detected as BrokenThree, scored near open three value
 - Positional play - center bonus, connectivity bonus
 - All decisions come from minimax evaluation using configured weights
 
@@ -120,25 +122,24 @@ Bot evaluation pipeline (`bot/` directory):
 - Random tie-breaking: adds small noise to scores and randomly selects among moves within 0.1 score
 - Opening variation: first move plays center ±1 cell randomly
 
-**Current Strengths** (as of 2026-02-05):
-- Games are varied and unique (proper randomization)
-- Tactically competent at blocking critical threats
+**Current Strengths** (as of 2026-02-07):
+- Games are varied and decisive (proper randomization, fewer draws)
+- Strong offensive play: creates open fours and forks proactively
+- Strong defensive play: correctly prioritizes blocking by threat severity
+- Fork detection: double open three and closed-four + open-three combinations
+- Split/broken three patterns properly detected and valued
+- Human-tested via ncurses play mode — hard to beat
 - Weight-driven architecture enables optimization
-- Both players can win, draws possible
-- Defensive play is strong
 
 **Known Limitations**:
-- **Many draws** (~67% in recent tests) - possibly too defensive with defenseFactor=1.1
 - **Shallow search**: Depth 4 minimax limits strategic planning (depth 5+ too slow without Release build)
 - **Clustering behavior**: Candidate generation only within 2 cells of existing stones
-- **No fork detection**: Double open three patterns not specifically detected (rely on weights)
+- **No space awareness**: Patterns in lines too short for five are still scored
 - **Possible double-counting**: Pattern detection may count overlapping patterns
 - **No opening book**: No knowledge of standard Gomoku opening patterns
 
 **To Improve**:
-- Tune defenseFactor (try 1.0 or 0.95 for more aggressive play)
-- Add explicit fork detection and blocking
-- Verify pattern detection doesn't double-count
+- Add space awareness (ignore threats in lines that can never reach 5)
 - Widen candidate generation or use smarter heuristics
 - Use genetic algorithm or other optimization for weight tuning
 - Increase maxDepth with Release build (-DCMAKE_BUILD_TYPE=Release)
@@ -177,9 +178,9 @@ Create default weight files:
   - Alternative: Simplex optimization (implementation available in `/home/dev/simplex/`)
   - Challenge: Noisy objective function, self-play problem, ~200-500 games per evaluation needed
   - Fix some weights (five, openFour), optimize remaining ~10 parameters
-- **Fork Detection** - Explicit detection of double open three patterns (offensive and defensive)
+- **Space Awareness** - Don't score patterns in lines too short to ever reach five
 - **Pattern Detection Improvements** - Verify no double-counting, better threat recognition
-- **Balance Tuning** - Reduce draws by adjusting defenseFactor and pattern weights
 
 **Session History:**
-- See `2026-02-05-summary.txt` for detailed development log
+- See `2026-02-05-summary.txt` for initial development log
+- See `2026-02-07-summary.txt` for v1.0 release session

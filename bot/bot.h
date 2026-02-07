@@ -133,7 +133,27 @@ private:
             return oppWins[dist(m_rng)];
         }
 
-        // Priority 3: Block opponent's closed/split four (they win next turn)
+        // Priority 3: Create own open four (unstoppable — opponent can't block both ends)
+        auto myOpenFours = m_threats.findOpenFourMoves(m_board, m_myColor);
+        if (!myOpenFours.empty()) {
+            std::cout << "[" << m_name << "] Creating open four!\n";
+            std::uniform_int_distribution<size_t> dist(0, myOpenFours.size() - 1);
+            return myOpenFours[dist(m_rng)];
+        }
+
+        // Priority 4: Block opponent's open four creation (unstoppable if created)
+        auto oppOpenFours = m_threats.findOpenFourMoves(m_board, opponent);
+        if (!oppOpenFours.empty()) {
+            std::cout << "[" << m_name << "] Blocking opponent's open four creation";
+            if (oppOpenFours.size() > 1) {
+                std::cout << " (" << oppOpenFours.size() << " threats!)";
+            }
+            std::cout << "\n";
+            std::uniform_int_distribution<size_t> dist(0, oppOpenFours.size() - 1);
+            return oppOpenFours[dist(m_rng)];
+        }
+
+        // Priority 5: Block opponent's closed/split four (they win next turn if not blocked)
         auto oppClosedFours = m_threats.findClosedFourMoves(m_board, opponent);
         if (!oppClosedFours.empty()) {
             std::cout << "[" << m_name << "] Blocking opponent's four";
