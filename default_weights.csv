@@ -1,13 +1,14 @@
 # Bot weights configuration
 # Pattern scores - only ratios matter, five is reference point
+name,Default
 five,100000
 openFour,95000
 closedFour,10000
-openThree,4000
+openThree,6000
 closedThree,500
 openTwo,100
 closedTwo,10
-defenseFactor,1.1
+defenseFactor,1.2
 centerBonus,2
 connectivityBonus,1
 maxDepth,4

@@ -9,6 +9,9 @@
 namespace Gomoku {
 
 struct BotWeights {
+    // Player name (loaded from CSV)
+    std::string name;
+
     // Pattern scores for own pieces
     float five = 1000000.0f;      // Winning
     float openFour = 100000.0f;   // _XXXX_ (unstoppable)
@@ -41,16 +44,27 @@ struct BotWeights {
             if (line.empty() || line[0] == '#') continue;
             
             std::istringstream iss(line);
-            std::string name;
-            float value;
-            
-            if (std::getline(iss, name, ',') && (iss >> value)) {
-                // Trim whitespace
-                while (!name.empty() && std::isspace(name.back())) name.pop_back();
-                while (!name.empty() && std::isspace(name.front())) name.erase(0, 1);
-                
-                if (!setByName(name, value)) {
-                    std::cout << "[Weights] Unknown parameter: " << name << "\n";
+            std::string key;
+
+            if (!std::getline(iss, key, ',')) continue;
+
+            // Trim whitespace from key
+            while (!key.empty() && std::isspace(key.back())) key.pop_back();
+            while (!key.empty() && std::isspace(key.front())) key.erase(0, 1);
+
+            if (key == "name") {
+                std::string val;
+                if (std::getline(iss, val)) {
+                    while (!val.empty() && std::isspace(val.front())) val.erase(0, 1);
+                    while (!val.empty() && std::isspace(val.back())) val.pop_back();
+                    name = val;
+                }
+            } else {
+                float value;
+                if (iss >> value) {
+                    if (!setByName(key, value)) {
+                        std::cout << "[Weights] Unknown parameter: " << key << "\n";
+                    }
                 }
             }
         }
@@ -67,6 +81,9 @@ struct BotWeights {
         }
         
         file << "# Bot weights configuration\n";
+        if (!name.empty()) {
+            file << "name," << name << "\n";
+        }
         file << "five," << five << "\n";
         file << "openFour," << openFour << "\n";
         file << "closedFour," << closedFour << "\n";

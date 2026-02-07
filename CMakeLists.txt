@@ -16,6 +16,11 @@ target_include_directories(gomoku PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 find_package(Threads REQUIRED)
 target_link_libraries(gomoku Threads::Threads)
 
+# ncurses
+find_package(Curses REQUIRED)
+target_include_directories(gomoku PRIVATE ${CURSES_INCLUDE_DIR})
+target_link_libraries(gomoku ${CURSES_LIBRARIES})
+
 # Compiler warnings
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(gomoku PRIVATE -Wall -Wextra -Wpedantic)

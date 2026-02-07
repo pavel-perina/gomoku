@@ -8,6 +8,7 @@ Gomoku (Five in a Row) tournament system written in C++23. This is a header-only
 - A game server that manages matches and enforces rules
 - AI bot players with configurable weights and minimax search
 - Tournament system with ELO rating tracking
+- ncurses-based human vs bot play mode
 - Replay functionality for reviewing matches
 
 ## Build & Run
@@ -24,15 +25,17 @@ cmake -B build -DCMAKE_BUILD_TYPE=Debug
 cmake --build build
 ```
 
-Run tournament (default: 5 games per side = 10 total games):
+Run (subcommand architecture):
 ```bash
-./build/gomoku
-```
-
-Run with custom game count:
-```bash
-./build/gomoku -n 10          # 10 games per side = 20 total
-./build/gomoku -v             # Verbose output (show all game details)
+./build/gomoku                          # Show usage
+./build/gomoku battle                   # Bot vs bot tournament (default: 5 games/side)
+./build/gomoku battle -n 10             # 10 games per side = 20 total
+./build/gomoku battle -v                # Verbose output (show all game details)
+./build/gomoku battle -1 alice_weights.csv -2 bob_weights.csv
+./build/gomoku play                     # Human vs bot (ncurses), play as black
+./build/gomoku play --white             # Play as white
+./build/gomoku play -b alice_weights.csv  # Choose bot opponent weights
+./build/gomoku --create-weights         # Generate default CSV files
 ```
 
 View a replay:
@@ -58,19 +61,35 @@ The codebase is structured around three main components that interact via the co
    - Evaluates positions using threat detection and pattern recognition
    - Configurable via CSV weight files
 
-3. **Common** (`common/`) - Shared components
+3. **Human Player** (`client/ncurses_player.h`) - ncurses-based human interface
+   - Speaks the same Connection/protocol as Bot
+   - Receive thread + main thread (ncurses) architecture
+   - Arrow keys to move cursor, Enter to place, Q to quit
+   - Color-coded pieces and last-move highlight
+
+4. **Common** (`common/`) - Shared components
    - `board.h`: 19x19 board representation and move history
    - `connection.h`: Message passing abstraction (LocalConnection for in-process)
    - `protocol.h`: Text-based message protocol (WELCOME, YOUR_TURN, OPPONENT, MOVE, etc.)
+   - `results.h`: ELO rating system and player statistics tracking
 
-### Tournament System
+### Subcommand Architecture
 
-`main.cpp` orchestrates tournaments:
-- Creates paired connections (server ↔ bot) using LocalConnection
-- Runs matches in separate threads (server thread + 2 bot threads)
-- Tracks player statistics (wins/losses/draws) and ELO ratings
-- Each player plays both colors to eliminate first-move advantage
-- Generates replay files: `match_NNN_PlayerA_vs_PlayerB.txt`
+`main.cpp` provides two subcommands:
+
+- **`battle`** — Bot vs bot tournament
+  - Creates paired connections (server ↔ bot) using LocalConnection
+  - Runs matches in separate threads (server thread + 2 bot threads)
+  - Tracks player statistics via `common/results.h` (wins/losses/draws/ELO)
+  - Each player plays both colors to eliminate first-move advantage
+  - Player names loaded from CSV `name` field
+  - Generates replay files: `match_NNN_PlayerA_vs_PlayerB.txt`
+
+- **`play`** — Human vs bot (ncurses)
+  - Wires Server + Bot + NcursesPlayer via LocalConnection pairs
+  - NcursesPlayer runs in main thread (ncurses requirement)
+  - Server and bot run in background threads with cout redirected to /dev/null
+  - Human can play as black (default) or white (`--white`)
 
 ### Bot Intelligence
 
@@ -127,6 +146,7 @@ Bot evaluation pipeline (`bot/` directory):
 ### Bot Configuration
 
 Each bot loads weights from a CSV file (e.g., `alice_weights.csv`, `bob_weights.csv`):
+- `name` — Player name (string, used in tournament output and replay filenames)
 - Pattern scores: `five`, `openFour`, `closedFour`, `openThree`, `closedThree`, `openTwo`, `closedTwo`
 - Strategy: `defenseFactor` (0.0-2.0, higher = more defensive)
 - Positional: `centerBonus`, `connectivityBonus`
@@ -152,7 +172,7 @@ Create default weight files:
 **Planned Features:**
 - **gRPC integration** - Network play support
 - **Google Test** - Unit tests for pattern detection, threat detection, game logic
-- **SDL3 GUI** - Graphical interface for human vs bot gameplay
+- **SDL3 GUI** - Graphical interface (ncurses play mode already exists for terminal)
 - **Genetic Algorithm** - Weight optimization for bot intelligence
   - Alternative: Simplex optimization (implementation available in `/home/dev/simplex/`)
   - Challenge: Noisy objective function, self-play problem, ~200-500 games per evaluation needed
