@@ -287,18 +287,23 @@ private:
                 countForward++;
             } else if (c == Cell::Empty) {
                 if (!foundGap && countForward > 0) {
-                    // First gap after some stones
-                    gapsForward++;
-                    gapPosForward = p;
-                    foundGap = true;
-                    
-                    // Check if there are more player stones after gap
+                    // Check if there are player stones after this empty (split pattern)
+                    int extraStones = 0;
                     for (int j = i + 1; j <= 5; j++) {
                         Position p2{pos.x + dx * j, pos.y + dy * j};
-                        if (board.at(p2) == player) countForward++;
+                        if (board.at(p2) == player) extraStones++;
                         else break;
                     }
-                    break;
+                    if (extraStones > 0) {
+                        // Genuine gap (split pattern like XX_X)
+                        gapsForward++;
+                        gapPosForward = p;
+                        foundGap = true;
+                        countForward += extraStones;
+                    } else {
+                        // Open end after stones
+                        openForward = true;
+                    }
                 } else if (countForward == 0) {
                     // Empty before any stones - marks open end
                     openForward = true;
@@ -309,7 +314,7 @@ private:
                 break;
             }
         }
-        
+
         // If we got stones but didn't hit opponent, check if open
         if (countForward > 0 && !foundGap) {
             Position endPos{pos.x + dx * (countForward + 1), pos.y + dy * (countForward + 1)};
@@ -328,16 +333,20 @@ private:
                 countBackward++;
             } else if (c == Cell::Empty) {
                 if (!foundGap && countBackward > 0) {
-                    gapsBackward++;
-                    gapPosBackward = p;
-                    foundGap = true;
-                    
+                    int extraStones = 0;
                     for (int j = i + 1; j <= 5; j++) {
                         Position p2{pos.x - dx * j, pos.y - dy * j};
-                        if (board.at(p2) == player) countBackward++;
+                        if (board.at(p2) == player) extraStones++;
                         else break;
                     }
-                    break;
+                    if (extraStones > 0) {
+                        gapsBackward++;
+                        gapPosBackward = p;
+                        foundGap = true;
+                        countBackward += extraStones;
+                    } else {
+                        openBackward = true;
+                    }
                 } else if (countBackward == 0) {
                     openBackward = true;
                 }

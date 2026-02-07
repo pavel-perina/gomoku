@@ -281,9 +281,14 @@ private:
                     end = j;
                     inGap = false;
                 } else if (line[j] == Cell::Empty && !inGap && count > 0) {
-                    gaps++;
-                    inGap = true;
-                    if (gaps > 1) break;
+                    // Only count as gap if a player stone follows (split pattern)
+                    if (j + 1 < len && j + 1 < i + 6 && line[j + 1] == player) {
+                        gaps++;
+                        inGap = true;
+                        if (gaps > 1) break;
+                    } else {
+                        break;  // Open end, not a gap
+                    }
                 } else if (line[j] == opponent) {
                     break;
                 } else if (inGap && line[j] == Cell::Empty) {
