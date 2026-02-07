@@ -170,8 +170,19 @@ private:
         
         // Generate candidate moves
         auto candidates = generateCandidates();
-        
-        if (candidates.empty()) {
+
+        // Score candidates with improved threat-aware evaluation
+        std::vector<std::pair<float, Position>> scored;
+        std::uniform_real_distribution<float> noise(-0.01f, 0.01f);
+        for (int i = 0; i < BOARD_CELLS; i++) {
+            if (!candidates[i]) continue;
+            Position p = Position::fromIndex(i);
+            float score = evaluateMoveWithThreats(p);
+            score += noise(m_rng);
+            scored.push_back({score, p});
+        }
+
+        if (scored.empty()) {
             // Fallback: any empty cell
             for (int y = 0; y < BOARD_SIZE; y++) {
                 for (int x = 0; x < BOARD_SIZE; x++) {
@@ -180,16 +191,6 @@ private:
                     }
                 }
             }
-        }
-        
-        // Score candidates with improved threat-aware evaluation
-        std::vector<std::pair<float, Position>> scored;
-        std::uniform_real_distribution<float> noise(-0.01f, 0.01f);
-        for (Position p : candidates) {
-            float score = evaluateMoveWithThreats(p);
-            // Add tiny random noise to break ties
-            score += noise(m_rng);
-            scored.push_back({score, p});
         }
 
         std::sort(scored.begin(), scored.end(), [](auto& a, auto& b) {
@@ -333,18 +334,20 @@ private:
         }
         
         auto candidates = generateCandidatesFor(board);
-        if (candidates.empty()) {
-            return m_evaluator.evaluate(board, m_myColor);
-        }
-        
+
         // Move ordering: prioritize moves that create threats
         std::vector<std::pair<float, Position>> scored;
-        for (Position p : candidates) {
+        for (int i = 0; i < BOARD_CELLS; i++) {
+            if (!candidates[i]) continue;
+            Position p = Position::fromIndex(i);
             float score = 0.0f;
             ThreatLevel threat = m_threats.evaluatePosition(board, p, currentPlayer);
             score += threatToScore(threat);
             score += m_evaluator.evaluateMove(board, p, currentPlayer) * 0.1f;
             scored.push_back({score, p});
+        }
+        if (scored.empty()) {
+            return m_evaluator.evaluate(board, m_myColor);
         }
         std::sort(scored.begin(), scored.end(), [](auto& a, auto& b) {
             return a.first > b.first;
@@ -380,34 +383,31 @@ private:
         }
     }
     
-    std::vector<Position> generateCandidates() {
+    std::array<bool, BOARD_CELLS> generateCandidates() {
         return generateCandidatesFor(m_board);
     }
-    
-    std::vector<Position> generateCandidatesFor(const Board& board) {
-        std::vector<Position> result;
+
+    std::array<bool, BOARD_CELLS> generateCandidatesFor(const Board& board) {
+        std::array<bool, BOARD_CELLS> mask{};
         constexpr int RANGE = 2;  // Consider cells within 2 of existing stones
-        
-        std::array<bool, BOARD_CELLS> considered{};
-        
+
         for (const Position& move : board.history()) {
             for (int dy = -RANGE; dy <= RANGE; dy++) {
                 for (int dx = -RANGE; dx <= RANGE; dx++) {
                     Position p{move.x + dx, move.y + dy};
-                    if (p.isValid() && board.isEmpty(p) && !considered[p.toIndex()]) {
-                        considered[p.toIndex()] = true;
-                        result.push_back(p);
+                    if (p.isValid() && board.isEmpty(p)) {
+                        mask[p.toIndex()] = true;
                     }
                 }
             }
         }
-        
-        // If no moves (empty board), start from center
-        if (result.empty()) {
-            result.push_back({BOARD_SIZE / 2, BOARD_SIZE / 2});
+
+        // If no moves (empty board), use center
+        if (board.history().empty()) {
+            mask[Position{BOARD_SIZE / 2, BOARD_SIZE / 2}.toIndex()] = true;
         }
-        
-        return result;
+
+        return mask;
     }
     
     void undoMove(Board& board) {
