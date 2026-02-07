@@ -102,8 +102,6 @@ private:
     Position think() {
         std::cout << "[" << m_name << "] Thinking (depth " << m_weights.maxDepth << ")...\n";
         
-        Cell opponent = (m_myColor == Cell::Black) ? Cell::White : Cell::Black;
-        
         // First move: play center or near center with some variation
         if (m_board.moveCount() == 0) {
             int center = BOARD_SIZE / 2;
@@ -111,73 +109,90 @@ private:
             return {center + offset(m_rng), center + offset(m_rng)};
         }
         
+        // === ONE SCAN for all threat detection ===
+        auto scan = m_threats.scanAllThreats(m_board, m_myColor);
+
         // === HARDCODED ABSOLUTE PRIORITIES (Must-do moves) ===
+        // Each priority just filters the pre-computed scan arrays
+
+        auto pickRandom = [this](const std::vector<Position>& moves) -> Position {
+            std::uniform_int_distribution<size_t> dist(0, moves.size() - 1);
+            return moves[dist(m_rng)];
+        };
+
+        auto collectByLevel = [](const std::array<ThreatLevel, BOARD_CELLS>& threats,
+                                  ThreatLevel level) {
+            std::vector<Position> result;
+            for (int i = 0; i < BOARD_CELLS; i++) {
+                if (threats[i] == level) result.push_back(Position::fromIndex(i));
+            }
+            return result;
+        };
+
+        auto collectAboveLevel = [](const std::array<ThreatLevel, BOARD_CELLS>& threats,
+                                     ThreatLevel minLevel, ThreatLevel maxLevel) {
+            std::vector<Position> result;
+            for (int i = 0; i < BOARD_CELLS; i++) {
+                if (threats[i] >= minLevel && threats[i] <= maxLevel)
+                    result.push_back(Position::fromIndex(i));
+            }
+            return result;
+        };
 
         // Priority 1: Make five (immediate win)
-        auto myWins = m_threats.findWinningMoves(m_board, m_myColor);
+        auto myWins = collectByLevel(scan.my, ThreatLevel::Five);
         if (!myWins.empty()) {
             std::cout << "[" << m_name << "] Immediate win!\n";
-            std::uniform_int_distribution<size_t> dist(0, myWins.size() - 1);
-            return myWins[dist(m_rng)];
+            return pickRandom(myWins);
         }
 
         // Priority 2: Block opponent's five (must block or lose)
-        auto oppWins = m_threats.findWinningMoves(m_board, opponent);
+        auto oppWins = collectByLevel(scan.opp, ThreatLevel::Five);
         if (!oppWins.empty()) {
             std::cout << "[" << m_name << "] Blocking opponent's immediate win";
-            if (oppWins.size() > 1) {
-                std::cout << " (" << oppWins.size() << " threats!)";
-            }
+            if (oppWins.size() > 1) std::cout << " (" << oppWins.size() << " threats!)";
             std::cout << "\n";
-            std::uniform_int_distribution<size_t> dist(0, oppWins.size() - 1);
-            return oppWins[dist(m_rng)];
+            return pickRandom(oppWins);
         }
 
         // Priority 3: Create own open four (unstoppable — opponent can't block both ends)
-        auto myOpenFours = m_threats.findOpenFourMoves(m_board, m_myColor);
+        auto myOpenFours = collectByLevel(scan.my, ThreatLevel::OpenFour);
         if (!myOpenFours.empty()) {
             std::cout << "[" << m_name << "] Creating open four!\n";
-            std::uniform_int_distribution<size_t> dist(0, myOpenFours.size() - 1);
-            return myOpenFours[dist(m_rng)];
+            return pickRandom(myOpenFours);
         }
 
         // Priority 4: Block opponent's open four creation (unstoppable if created)
-        auto oppOpenFours = m_threats.findOpenFourMoves(m_board, opponent);
+        auto oppOpenFours = collectByLevel(scan.opp, ThreatLevel::OpenFour);
         if (!oppOpenFours.empty()) {
             std::cout << "[" << m_name << "] Blocking opponent's open four creation";
-            if (oppOpenFours.size() > 1) {
-                std::cout << " (" << oppOpenFours.size() << " threats!)";
-            }
+            if (oppOpenFours.size() > 1) std::cout << " (" << oppOpenFours.size() << " threats!)";
             std::cout << "\n";
-            std::uniform_int_distribution<size_t> dist(0, oppOpenFours.size() - 1);
-            return oppOpenFours[dist(m_rng)];
+            return pickRandom(oppOpenFours);
         }
 
         // Priority 5: Block opponent's closed/split four (they win next turn if not blocked)
-        auto oppClosedFours = m_threats.findClosedFourMoves(m_board, opponent);
-        if (!oppClosedFours.empty()) {
+        auto oppFours = collectAboveLevel(scan.opp, ThreatLevel::ClosedFour, ThreatLevel::SplitFour);
+        if (!oppFours.empty()) {
             std::cout << "[" << m_name << "] Blocking opponent's four";
-            if (oppClosedFours.size() > 1) {
-                std::cout << " (" << oppClosedFours.size() << " threats!)";
-            }
+            if (oppFours.size() > 1) std::cout << " (" << oppFours.size() << " threats!)";
             std::cout << "\n";
-            std::uniform_int_distribution<size_t> dist(0, oppClosedFours.size() - 1);
-            return oppClosedFours[dist(m_rng)];
+            return pickRandom(oppFours);
         }
 
         // === WEIGHT-DRIVEN EVALUATION (Everything else) ===
-        // Creating open four, forks, blocking threats, etc. emerge from weights + minimax
-        
+        // Reuse scan results instead of re-calling evaluatePosition
+
         // Generate candidate moves
         auto candidates = generateCandidates();
 
-        // Score candidates with improved threat-aware evaluation
+        // Score candidates using cached threat scan
         std::vector<std::pair<float, Position>> scored;
         std::uniform_real_distribution<float> noise(-0.01f, 0.01f);
         for (int i = 0; i < BOARD_CELLS; i++) {
             if (!candidates[i]) continue;
             Position p = Position::fromIndex(i);
-            float score = evaluateMoveWithThreats(p);
+            float score = scoreMoveFromScan(scan, i, p);
             score += noise(m_rng);
             scored.push_back({score, p});
         }
@@ -244,24 +259,14 @@ private:
         return bestMove;
     }
     
-    // Evaluate a move considering both offensive and defensive threats
-    float evaluateMoveWithThreats(Position pos) const {
+    // Score a move using pre-computed threat scan (no re-scanning)
+    float scoreMoveFromScan(const ThreatScan& scan, int cellIndex, Position pos) const {
         float score = 0.0f;
-        Cell opponent = (m_myColor == Cell::Black) ? Cell::White : Cell::Black;
-        
-        // Check what threats we create
-        ThreatLevel myThreat = m_threats.evaluatePosition(m_board, pos, m_myColor);
-        ThreatLevel oppThreat = m_threats.evaluatePosition(m_board, pos, opponent);
-        
-        // Score based on threats we create
-        score += threatToScore(myThreat);
-        
-        // Score based on threats we block (slightly less than creating our own)
-        score += threatToScore(oppThreat) * m_weights.defenseFactor * 0.9f;
-        
-        // Add positional evaluation
+
+        score += threatToScore(scan.my[cellIndex]);
+        score += threatToScore(scan.opp[cellIndex]) * m_weights.defenseFactor * 0.9f;
         score += m_evaluator.evaluateMove(m_board, pos, m_myColor) * 0.1f;
-        
+
         return score;
     }
     
@@ -300,49 +305,46 @@ private:
         }
         
         Cell currentPlayer = board.currentPlayer();
-        Cell opponent = (currentPlayer == Cell::Black) ? Cell::White : Cell::Black;
-        
+
+        // One scan for this node: wins, threats, and move ordering
+        auto nodeScan = m_threats.scanAllThreats(board, currentPlayer);
+        // nodeScan.my = currentPlayer's threats, nodeScan.opp = opponent's threats
+
         // Check for immediate wins for current player
-        auto wins = m_threats.findWinningMoves(board, currentPlayer);
-        if (!wins.empty()) {
-            // Current player can win - this is great if maximizing (our turn),
-            // terrible if minimizing (opponent's turn)
+        bool hasWin = false;
+        for (int i = 0; i < BOARD_CELLS; i++) {
+            if (nodeScan.my[i] >= ThreatLevel::Five) { hasWin = true; break; }
+        }
+        if (hasWin) {
             bool isOurTurn = (currentPlayer == m_myColor);
             return isOurTurn ? m_weights.five : -m_weights.five;
         }
-        
+
         // Check if opponent has winning threats that must be blocked
-        auto oppWins = m_threats.findWinningMoves(board, opponent);
-        if (!oppWins.empty()) {
-            // Must block - only consider blocking moves
-            std::vector<Position> candidates;
-            for (const auto& blockPos : oppWins) {
-                candidates.push_back(blockPos);
-            }
-            
-            // If multiple winning moves for opponent, we're losing
-            if (candidates.size() > 1) {
+        std::vector<Position> mustBlock;
+        for (int i = 0; i < BOARD_CELLS; i++) {
+            if (nodeScan.opp[i] >= ThreatLevel::Five)
+                mustBlock.push_back(Position::fromIndex(i));
+        }
+        if (!mustBlock.empty()) {
+            if (mustBlock.size() > 1) {
                 bool isOurTurn = (currentPlayer == m_myColor);
                 return isOurTurn ? -m_weights.five * 0.9f : m_weights.five * 0.9f;
             }
-            
-            // Single forced move
-            board.applyMove(candidates[0]);
+            board.applyMove(mustBlock[0]);
             float value = minimax(board, depth - 1, alpha, beta, !maximizing);
             undoMove(board);
             return value;
         }
-        
+
         auto candidates = generateCandidatesFor(board);
 
-        // Move ordering: prioritize moves that create threats
+        // Move ordering using cached scan (no re-evaluation)
         std::vector<std::pair<float, Position>> scored;
         for (int i = 0; i < BOARD_CELLS; i++) {
             if (!candidates[i]) continue;
             Position p = Position::fromIndex(i);
-            float score = 0.0f;
-            ThreatLevel threat = m_threats.evaluatePosition(board, p, currentPlayer);
-            score += threatToScore(threat);
+            float score = threatToScore(nodeScan.my[i]);
             score += m_evaluator.evaluateMove(board, p, currentPlayer) * 0.1f;
             scored.push_back({score, p});
         }
