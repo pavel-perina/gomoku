@@ -28,6 +28,9 @@ struct AppState {
     SDL_Renderer* renderer = nullptr;
 
     // Game components (alive during a game)
+    // Server and Bot must outlive their threads (they own the connections)
+    std::shared_ptr<Server> server;
+    std::shared_ptr<Bot> bot;
     std::unique_ptr<SdlPlayer> player;
     std::unique_ptr<std::thread> serverThread;
     std::unique_ptr<std::thread> botThread;
@@ -58,10 +61,12 @@ static std::string timestamp() {
 }
 
 static void stopGame(AppState* state) {
+    // 1. Stop the player (closes its connection, unblocks recv thread)
     if (state->player) {
-        state->player->quit();
         state->player->stop();
     }
+
+    // 2. Join all threads before destroying anything
     if (state->playerStartThread && state->playerStartThread->joinable()) {
         state->playerStartThread->join();
     }
@@ -71,10 +76,14 @@ static void stopGame(AppState* state) {
     if (state->serverThread && state->serverThread->joinable()) {
         state->serverThread->join();
     }
-    state->player.reset();
+
+    // 3. Now safe to destroy — threads are done, no dangling pointers
+    state->playerStartThread.reset();
     state->serverThread.reset();
     state->botThread.reset();
-    state->playerStartThread.reset();
+    state->player.reset();
+    state->server.reset();
+    state->bot.reset();
 }
 
 static void startGame(AppState* state) {
@@ -103,29 +112,28 @@ static void startGame(AppState* state) {
     botWeights.loadFromCsv(state->botWeightsFile);
     std::string botName = botWeights.name.empty() ? "Bot" : botWeights.name;
 
-    // Create server
-    auto server = std::make_shared<Server>(std::move(serverBlack), std::move(serverWhite));
+    // Create server and bot — stored in AppState to outlive threads
+    state->server = std::make_shared<Server>(std::move(serverBlack), std::move(serverWhite));
     std::string replayFile = timestamp() + "_Player_vs_" + botName + ".txt";
-    server->setReplayFile(replayFile);
+    state->server->setReplayFile(replayFile);
 
-    // Create bot
-    auto bot = std::make_shared<Bot>(std::move(botConn), botName);
-    bot->setWeights(botWeights);
+    state->bot = std::make_shared<Bot>(std::move(botConn), botName);
+    state->bot->setWeights(botWeights);
 
     // Suppress cout from server/bot
-    state->serverThread = std::make_unique<std::thread>([server]() {
+    state->serverThread = std::make_unique<std::thread>([s = state->server]() {
         std::streambuf* orig = std::cout.rdbuf();
         std::ofstream null("/dev/null");
         std::cout.rdbuf(null.rdbuf());
-        server->run();
+        s->run();
         std::cout.rdbuf(orig);
     });
 
-    state->botThread = std::make_unique<std::thread>([bot]() {
+    state->botThread = std::make_unique<std::thread>([b = state->bot]() {
         std::streambuf* orig = std::cout.rdbuf();
         std::ofstream null("/dev/null");
         std::cout.rdbuf(null.rdbuf());
-        bot->run();
+        b->run();
         std::cout.rdbuf(orig);
     });
 

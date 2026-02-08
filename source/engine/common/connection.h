@@ -21,8 +21,16 @@ public:
 // Call createLocalPair() to get two connected endpoints
 class LocalConnection : public Connection {
 public:
+    ~LocalConnection() override {
+        close();
+        // Null out peer's back-pointer so it doesn't dangle
+        if (m_peer) {
+            m_peer->m_peer = nullptr;
+        }
+    }
+
     void send(const std::string& msg) override {
-        if (!m_open) return;
+        if (!m_open || !m_peer) return;
         std::lock_guard<std::mutex> lock(m_peer->m_mutex);
         m_peer->m_inbox.push(msg);
         m_peer->m_cv.notify_one();
@@ -44,6 +52,7 @@ public:
     bool isOpen() const override { return m_open; }
     
     void close() override {
+        if (!m_open) return;
         m_open = false;
         if (m_peer) {
             m_peer->m_open = false;
