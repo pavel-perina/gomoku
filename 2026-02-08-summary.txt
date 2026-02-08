@@ -1,0 +1,202 @@
+===========================================
+Gomoku Development - Session Summary
+Date: 2026-02-08 (v2.0)
+===========================================
+
+## Goals
+
+1. Merge optimize-threat-scan branch
+2. Restructure project into multi-app architecture
+3. Add SDL3 + ImGui GUI application
+4. Prepare for future Emscripten web builds
+
+## Context
+
+Previous session (2026-02-07) brought the bot to v1.0 with strong AI.
+This session focused on project structure and GUI — no AI changes.
+Started fresh without prior conversation context (data loss).
+Reconstructed project state from git history and session summaries.
+
+## Changes Made
+
+### 1. Merge optimize-threat-scan (Commit 7daa338)
+
+Merged remote branch with --no-ff. Two commits brought in:
+- da9dab2: Unify threat scanning into single pass per board state
+- d868dad: Add forced four sequence search and timestamp replay filenames
+
+### 2. Project Restructure (Commit 66d3382)
+
+**From:** Single CMakeLists.txt, single main.cpp with battle+play subcommands
+**To:** Three separate applications with shared engine library
+
+New directory structure:
+```
+source/
+├── engine/               # INTERFACE lib (header-only)
+│   ├── bot/
+│   ├── common/
+│   └── server/
+└── apps/
+    ├── battle/           # gomoku_battle: bot vs bot tournament
+    ├── cli/              # gomoku_cli: ncurses human vs bot
+    └── sdl/              # gomoku_sdl: SDL3 + ImGui GUI
+```
+
+Key decisions:
+- Engine is CMake INTERFACE library (header-only, no .cpp files)
+- BUILD_BATTLE=ON, BUILD_CLI=ON by default; BUILD_SDL=OFF
+- SDL3 is optional — default build needs only threads + ncurses
+- ImGui added as git submodule (external/imgui/), compiled directly
+  in SDL app target (no separate library — simpler than slime_mold)
+- Weight CSV files moved to data/ directory
+- Emscripten-ready CMake conditionals in SDL CMakeLists.txt
+
+Split main.cpp:
+- battle/main.cpp: runMatch, runTournament, createDefaultWeightsFile
+- cli/main.cpp: runPlay with ncurses
+- Each app has its own argument parsing and help text
+
+### 3. SDL GUI Implementation (Commit 2596f90)
+
+**Three new files in source/apps/sdl/:**
+
+**board_renderer.h** — Modular board rendering
+- BoardStyle namespace: all colors/sizes as constexpr (easy to tweak)
+- 25x25px cells, dark background with subtle grid
+- Green X (black pieces) and Purple O (white pieces) — colorblind-friendly
+- Yellow cursor highlight (keyboard and mouse)
+- Gold square markers on last move of each player
+- Red win line overlay when someone wins
+- Star points at standard 19x19 positions
+- Midpoint circle algorithm for O symbols
+- screenToBoard() / boardToScreen() coordinate conversion
+
+**sdl_player.h** — SdlPlayer class
+- Same Connection protocol as NcursesPlayer and Bot
+- Receiver thread pumps messages into SdlGameState
+- Main thread reads state via mutex-protected getState()
+- tryMove() for placing pieces from UI thread
+- Tracks last move of both players separately
+
+**main.cpp** — SDL3 callback architecture
+- SDL_AppInit/SDL_AppIterate/SDL_AppEvent/SDL_AppQuit callbacks
+- Wires Server + Bot + SdlPlayer via LocalConnection pairs
+- ImGui side panel: status, move count, "New Game" button,
+  "Play as White" checkbox, controls help
+- Keyboard: arrow keys + Enter
+- Mouse: hover to move cursor, click to place
+- ImGui focus handling: clicks on panel don't place stones
+- Server/bot cout suppressed to /dev/null
+
+### 4. Use-After-Free Fix (Commit 933bb80)
+
+**Bug:** Core dump when clicking "New Game" after a game ends.
+
+**Root cause:** Server and Bot shared_ptrs were captured by thread
+lambdas only. When threads finished, lambdas destroyed, Server/Bot
+destroyed, their LocalConnection endpoints freed. Player's connection
+still held a raw m_peer pointer to freed memory.
+
+**Fix (two parts):**
+
+connection.h:
+- Added ~LocalConnection destructor that nulls peer's back-pointer
+- send() and close() check for null peer before accessing
+- close() is idempotent (early return if already closed)
+
+main.cpp:
+- Server and Bot shared_ptrs stored in AppState (not just lambdas)
+- stopGame() joins all threads BEFORE destroying any objects
+- Destruction order: threads → player → server → bot
+
+### 5. README and Documentation (Commit de5cd94)
+
+- Created README.md with build instructions for all three apps
+- Documented build options, Emscripten web build steps
+- Coredump debugging guide (coredumpctl, GDB commands, ASan build)
+- Updated CLAUDE.md with new directory structure and architecture
+
+## Git Commits (This Session)
+
+```
+7daa338 Merge branch 'optimize-threat-scan'
+66d3382 Restructure into three-app architecture with SDL3 skeleton
+2596f90 Implement SDL GUI with board renderer, game wiring, and controls
+933bb80 Fix use-after-free crash on New Game after game ends
+de5cd94 Add README with build instructions and coredump debugging guide
+```
+
+## Files Created
+
+- source/engine/CMakeLists.txt
+- source/apps/battle/CMakeLists.txt
+- source/apps/battle/main.cpp
+- source/apps/cli/CMakeLists.txt
+- source/apps/cli/main.cpp
+- source/apps/sdl/CMakeLists.txt
+- source/apps/sdl/main.cpp
+- source/apps/sdl/board_renderer.h
+- source/apps/sdl/sdl_player.h
+- README.md
+- .gitmodules
+- external/imgui/ (submodule)
+
+## Files Modified
+
+- CMakeLists.txt (rewritten: multi-app with BUILD_* options)
+- source/engine/common/connection.h (destructor, null-peer safety)
+- source/apps/cli/ncurses_player.h (include paths)
+- .gitignore (build-*/, timestamp match files)
+- CLAUDE.md (updated architecture docs)
+
+## Files Moved
+
+- bot/ → source/engine/bot/
+- common/ → source/engine/common/
+- server/ → source/engine/server/
+- client/ncurses_player.h → source/apps/cli/ncurses_player.h
+- main.cpp → source/apps/battle/main.cpp (split)
+- *.csv → data/
+
+## Technical Notes
+
+- SDL3 3.2.18 was available in the container (openSUSE)
+- All three apps build and link successfully
+- gomoku_sdl is 1.2MB (ImGui statically compiled, SDL3 dynamic)
+- Binary is portable to other Linux x86_64 with matching libSDL3.so
+- Bot works without weight CSV files (hardcoded defaults in BotWeights)
+- RelWithDebInfo is default build type (optimized + debug symbols)
+
+## Lessons Learned
+
+1. **Shared ownership matters** — Objects owning connections must outlive
+   threads that use those connections. Thread lambdas capturing shared_ptr
+   destroy objects when thread finishes, before join() returns.
+2. **Raw peer pointers are fragile** — LocalConnection's m_peer can dangle
+   if the peer is destroyed independently. Destructor cleanup helps but
+   proper lifetime management is the real fix.
+3. **ImGui in SDL app is simpler than a separate library** — With only one
+   consumer, compiling imgui .cpp files directly avoids CMake complexity.
+4. **SDL3 callback architecture** works well for ImGui integration —
+   SDL_AppIterate handles both SDL rendering and ImGui frame.
+
+## Known Issues
+
+- SDL app is human-tested but may have edge cases in game restart
+- No coordinate labels drawn on the board (numbers along edges)
+- Board is fixed size (not responsive to window resize)
+- Replay files are written to working directory (not build dir)
+
+## Next Steps
+
+- Test SDL GUI more thoroughly (multiple restarts, play as white)
+- Add coordinate labels to board rendering
+- Consider responsive layout for window resize
+- Google Test for engine (in battle app or separate test target)
+- Weight optimization (genetic algorithm / simplex)
+- Emscripten deployment test
+
+===========================================
+End of Session Summary
+===========================================
