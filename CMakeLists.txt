@@ -5,30 +5,42 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-# Main executable
-add_executable(gomoku
-    main.cpp
-)
-
-target_include_directories(gomoku PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-
-# Threading
-find_package(Threads REQUIRED)
-target_link_libraries(gomoku Threads::Threads)
-
-# ncurses
-find_package(Curses REQUIRED)
-target_include_directories(gomoku PRIVATE ${CURSES_INCLUDE_DIR})
-target_link_libraries(gomoku ${CURSES_LIBRARIES})
-
-# Compiler warnings
-if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    target_compile_options(gomoku PRIVATE -Wall -Wextra -Wpedantic)
+# Default build type
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE RelWithDebInfo CACHE STRING "Build type" FORCE)
 endif()
 
-# Default weights file
-configure_file(
-    ${CMAKE_CURRENT_SOURCE_DIR}/default_weights.csv
-    ${CMAKE_CURRENT_BINARY_DIR}/default_weights.csv
-    COPYONLY
-)
+# ── Build options ──────────────────────────────────────────────
+option(BUILD_BATTLE "Build bot vs bot tournament app" ON)
+option(BUILD_CLI    "Build ncurses human vs bot app"  ON)
+option(BUILD_SDL    "Build SDL3 GUI app"              OFF)
+
+# ── Common dependencies ───────────────────────────────────────
+find_package(Threads REQUIRED)
+
+# ── Engine library (header-only, always built) ────────────────
+add_subdirectory(source/engine)
+
+# ── Apps ──────────────────────────────────────────────────────
+if(BUILD_BATTLE)
+    add_subdirectory(source/apps/battle)
+endif()
+
+if(BUILD_CLI)
+    find_package(Curses REQUIRED)
+    add_subdirectory(source/apps/cli)
+endif()
+
+if(BUILD_SDL)
+    if(NOT EMSCRIPTEN)
+        find_package(SDL3 REQUIRED CONFIG)
+    endif()
+    add_subdirectory(source/apps/sdl)
+endif()
+
+# ── Copy weight data files to build directory ─────────────────
+file(GLOB WEIGHT_FILES "${CMAKE_SOURCE_DIR}/data/*.csv")
+foreach(WEIGHT_FILE ${WEIGHT_FILES})
+    get_filename_component(WEIGHT_NAME ${WEIGHT_FILE} NAME)
+    configure_file(${WEIGHT_FILE} ${CMAKE_BINARY_DIR}/${WEIGHT_NAME} COPYONLY)
+endforeach()

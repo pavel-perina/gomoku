@@ -7,9 +7,9 @@
 #include <queue>
 #include <atomic>
 #include <ncurses.h>
-#include "../common/board.h"
-#include "../common/connection.h"
-#include "../common/protocol.h"
+#include "common/board.h"
+#include "common/connection.h"
+#include "common/protocol.h"
 
 namespace Gomoku {
 

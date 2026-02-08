@@ -4,182 +4,150 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Gomoku (Five in a Row) tournament system written in C++23. This is a header-only implementation featuring:
-- A game server that manages matches and enforces rules
-- AI bot players with configurable weights and minimax search
-- Tournament system with ELO rating tracking
-- ncurses-based human vs bot play mode
-- Replay functionality for reviewing matches
+Gomoku (Five in a Row) tournament system written in C++23. Header-only engine with three separate applications:
+- **gomoku_battle** — Bot vs bot tournament with ELO tracking (no UI dependencies)
+- **gomoku_cli** — ncurses-based human vs bot play
+- **gomoku_sdl** — SDL3 + ImGui graphical interface (WIP, skeleton only)
+
+## Directory Structure
+
+```
+gomoku/
+├── CMakeLists.txt                    # Top-level: BUILD_BATTLE/BUILD_CLI/BUILD_SDL options
+├── external/
+│   └── imgui/                        # Git submodule (ocornut/imgui)
+├── source/
+│   ├── engine/                       # INTERFACE lib: gomoku_engine (header-only)
+│   │   ├── CMakeLists.txt
+│   │   ├── bot/                      # AI: bot.h, evaluator.h, threats.h, weights.h
+│   │   ├── common/                   # Shared: board.h, connection.h, protocol.h, results.h
+│   │   └── server/                   # Game server: server.h
+│   └── apps/
+│       ├── battle/                   # gomoku_battle: bot vs bot tournament
+│       │   ├── CMakeLists.txt
+│       │   └── main.cpp
+│       ├── cli/                      # gomoku_cli: ncurses human vs bot
+│       │   ├── CMakeLists.txt
+│       │   ├── main.cpp
+│       │   └── ncurses_player.h
+│       └── sdl/                      # gomoku_sdl: SDL3 + ImGui GUI (WIP)
+│           ├── CMakeLists.txt        # Compiles ImGui sources directly (no separate lib)
+│           ├── main.cpp              # SDL3 callback architecture
+│           └── sdl_player.h          # Placeholder
+├── data/
+│   ├── alice_weights.csv
+│   ├── bob_weights.csv
+│   └── default_weights.csv
+├── replay_viewer.py
+└── CLAUDE.md
+```
 
 ## Build & Run
 
-Build the project (Release mode recommended for 10x speedup):
+### Battle app (default, no UI dependencies):
 ```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
+cd build && ./source/apps/battle/gomoku_battle              # 5 games/side default
+cd build && ./source/apps/battle/gomoku_battle -n 10        # 10 games per side
+cd build && ./source/apps/battle/gomoku_battle -v            # Verbose output
+cd build && ./source/apps/battle/gomoku_battle --create-weights  # Generate CSV files
 ```
 
-Debug build (slower, useful for development):
+### CLI app (requires ncurses):
 ```bash
-cmake -B build -DCMAKE_BUILD_TYPE=Debug
+cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
+cd build && ./source/apps/cli/gomoku_cli                    # Play as black
+cd build && ./source/apps/cli/gomoku_cli --white            # Play as white
+cd build && ./source/apps/cli/gomoku_cli -b alice_weights.csv  # Choose bot
 ```
 
-Run (subcommand architecture):
+### SDL app (requires SDL3, optional):
 ```bash
-./build/gomoku                          # Show usage
-./build/gomoku battle                   # Bot vs bot tournament (default: 5 games/side)
-./build/gomoku battle -n 10             # 10 games per side = 20 total
-./build/gomoku battle -v                # Verbose output (show all game details)
-./build/gomoku battle -1 alice_weights.csv -2 bob_weights.csv
-./build/gomoku play                     # Human vs bot (ncurses), play as black
-./build/gomoku play --white             # Play as white
-./build/gomoku play -b alice_weights.csv  # Choose bot opponent weights
-./build/gomoku --create-weights         # Generate default CSV files
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SDL=ON
+cmake --build build
+./build/source/apps/sdl/gomoku_sdl
 ```
 
-View a replay:
+### Emscripten web build (SDL only):
 ```bash
-python replay_viewer.py match_005_Bob_vs_Alice.txt [delay_ms]
+source /path/to/emsdk/emsdk_env.sh
+emcmake cmake -B build-web -DCMAKE_BUILD_TYPE=Release -DBUILD_CLI=OFF -DBUILD_SDL=ON
+cmake --build build-web
+# Serve: python3 -m http.server -d build-web 8080
 ```
+
+### Build options:
+| Variable | Default | Effect |
+|----------|---------|--------|
+| `BUILD_BATTLE` | `ON` | Bot vs bot tournament. No UI deps. |
+| `BUILD_CLI` | `ON` | ncurses human vs bot. Requires Curses. |
+| `BUILD_SDL` | `OFF` | SDL3 GUI. Requires SDL3 (system or Emscripten). |
 
 ## Code Architecture
 
-### Three-Component Design
+### Engine (header-only, `source/engine/`)
 
-The codebase is structured around three main components that interact via the connection protocol:
+All game logic is in headers. The `gomoku_engine` CMake target is an INTERFACE library that provides include paths and propagates thread dependencies.
 
-1. **Server** (`server/server.h`) - Game state authority
-   - Validates moves and enforces rules
-   - Detects win conditions (5 in a row)
-   - Manages game flow and turn order
-   - Writes replay files
+1. **Server** (`server/server.h`) — Game state authority, validates moves, detects wins, writes replays
+2. **Bot** (`bot/bot.h`) — AI player with minimax + alpha-beta pruning
+3. **Common** (`common/`) — Board, Connection abstraction, Protocol, ELO/results tracking
 
-2. **Bot** (`bot/bot.h`) - AI player implementation
-   - Receives game state updates via protocol messages
-   - Uses minimax search with alpha-beta pruning
-   - Evaluates positions using threat detection and pattern recognition
-   - Configurable via CSV weight files
+### Apps (`source/apps/`)
 
-3. **Human Player** (`client/ncurses_player.h`) - ncurses-based human interface
-   - Speaks the same Connection/protocol as Bot
-   - Receive thread + main thread (ncurses) architecture
-   - Arrow keys to move cursor, Enter to place, Q to quit
-   - Color-coded pieces and last-move highlight
+Each app has its own `main.cpp` and links `gomoku_engine`:
 
-4. **Common** (`common/`) - Shared components
-   - `board.h`: 19x19 board representation and move history
-   - `connection.h`: Message passing abstraction (LocalConnection for in-process)
-   - `protocol.h`: Text-based message protocol (WELCOME, YOUR_TURN, OPPONENT, MOVE, etc.)
-   - `results.h`: ELO rating system and player statistics tracking
+- **battle** — Headless bot vs bot. No UI dependency. Future home for Google Test and benchmarks.
+- **cli** — ncurses player. Includes `ncurses_player.h` locally.
+- **sdl** — SDL3 + ImGui. Compiles ImGui sources directly (no separate library). Uses SDL3 callback architecture (`SDL_AppInit`/`SDL_AppIterate`/`SDL_AppEvent`/`SDL_AppQuit`).
 
-### Subcommand Architecture
+### Connection Protocol
 
-`main.cpp` provides two subcommands:
-
-- **`battle`** — Bot vs bot tournament
-  - Creates paired connections (server ↔ bot) using LocalConnection
-  - Runs matches in separate threads (server thread + 2 bot threads)
-  - Tracks player statistics via `common/results.h` (wins/losses/draws/ELO)
-  - Each player plays both colors to eliminate first-move advantage
-  - Player names loaded from CSV `name` field
-  - Generates replay files: `match_NNN_PlayerA_vs_PlayerB.txt`
-
-- **`play`** — Human vs bot (ncurses)
-  - Wires Server + Bot + NcursesPlayer via LocalConnection pairs
-  - NcursesPlayer runs in main thread (ncurses requirement)
-  - Server and bot run in background threads with cout redirected to /dev/null
-  - Human can play as black (default) or white (`--white`)
+All players (Bot, NcursesPlayer, future SdlPlayer) speak the same text-based protocol:
+- Server → Player: `WELCOME BLACK|WHITE`, `YOUR_TURN`, `OPPONENT x y`, `GAME_OVER`, `ERROR`
+- Player → Server: `MOVE x y`, `QUIT`
 
 ### Bot Intelligence
 
-Bot evaluation pipeline (`bot/` directory):
-1. **Threat Detection** (`threats.h`) - Identifies tactical patterns (five, open four, closed four, split four, open three, etc.)
-2. **Position Evaluator** (`evaluator.h`) - Scores positions based on pattern weights and positional factors
-3. **Minimax Search** (`bot.h`) - Alpha-beta pruned minimax with beam search to limit breadth
-4. **Weight Configuration** (`weights.h`) - Loads bot parameters from CSV files
-5. **Randomization** (`bot.h`) - Uses `std::mt19937` RNG for tie-breaking to create game variety
+Bot evaluation pipeline:
+1. **Threat Detection** (`threats.h`) — Identifies tactical patterns (five, open four, closed four, etc.)
+2. **Position Evaluator** (`evaluator.h`) — Scores positions based on pattern weights
+3. **Minimax Search** (`bot.h`) — Alpha-beta pruned with beam search
+4. **Weight Configuration** (`weights.h`) — Loads from CSV files
+5. **Randomization** (`bot.h`) — `std::mt19937` RNG for tie-breaking
 
-**Bot Decision-Making Priority** (`think()` method):
+**Hardcoded priorities** (in order):
+1. Make five (win)
+2. Block opponent's five
+3. Create own open four (_XXXX_ — unstoppable)
+4. Block opponent's open four creation
+5. Block opponent's closed/split four
 
-*Hardcoded Absolute Priorities (must-do moves):*
-1. **Make five** - Complete 5 in a row (immediate win)
-2. **Block opponent's five** - Block opponent's immediate winning move
-3. **Create own open four** - _XXXX_ is unstoppable (opponent can't block both ends)
-4. **Block opponent's open four creation** - Must prevent _XXXX_ from being formed
-5. **Block opponent's closed/split four** - Block XXXX_ or XXX_X patterns (opponent wins next turn if not blocked)
-
-*Weight-Driven Decisions (everything else emerges from evaluation + minimax):*
-- Creating forks (double open three or closed four + open three) - detected as winning combinations
-- Blocking opponent's threats - weighted by pattern score × defenseFactor
-- Split three patterns (XX_X) - detected as BrokenThree, scored near open three value
-- Positional play - center bonus, connectivity bonus
-- All decisions come from minimax evaluation using configured weights
-
-**Key Tactical Features**:
-- Detects and blocks "open four" threats (_XXXX_) which are winning because opponent cannot block both ends
-- Handles split patterns (e.g., XX_X counts as 4 stones with a gap)
-- Random tie-breaking: adds small noise to scores and randomly selects among moves within 0.1 score
-- Opening variation: first move plays center ±1 cell randomly
-
-**Current Strengths** (as of 2026-02-07):
-- Games are varied and decisive (proper randomization, fewer draws)
-- Strong offensive play: creates open fours and forks proactively
-- Strong defensive play: correctly prioritizes blocking by threat severity
-- Fork detection: double open three and closed-four + open-three combinations
-- Split/broken three patterns properly detected and valued
-- Human-tested via ncurses play mode — hard to beat
-- Weight-driven architecture enables optimization
-
-**Known Limitations**:
-- **Shallow search**: Depth 4 minimax limits strategic planning (depth 5+ too slow without Release build)
-- **Clustering behavior**: Candidate generation only within 2 cells of existing stones
-- **No space awareness**: Patterns in lines too short for five are still scored
-- **Possible double-counting**: Pattern detection may count overlapping patterns
-- **No opening book**: No knowledge of standard Gomoku opening patterns
-
-**To Improve**:
-- Add space awareness (ignore threats in lines that can never reach 5)
-- Widen candidate generation or use smarter heuristics
-- Use genetic algorithm or other optimization for weight tuning
-- Increase maxDepth with Release build (-DCMAKE_BUILD_TYPE=Release)
+Everything else is weight-driven via minimax evaluation.
 
 ### Bot Configuration
 
-Each bot loads weights from a CSV file (e.g., `alice_weights.csv`, `bob_weights.csv`):
-- `name` — Player name (string, used in tournament output and replay filenames)
-- Pattern scores: `five`, `openFour`, `closedFour`, `openThree`, `closedThree`, `openTwo`, `closedTwo`
-- Strategy: `defenseFactor` (0.0-2.0, higher = more defensive)
-- Positional: `centerBonus`, `connectivityBonus`
-- Search: `maxDepth` (plies), `beamWidth` (candidate move limit)
-
-Create default weight files:
-```bash
-./build/gomoku --create-weights
-```
+CSV weight files in `data/`: `name`, pattern scores (`five`, `openFour`, `closedFour`, `openThree`, `closedThree`, `openTwo`, `closedTwo`), `defenseFactor`, `centerBonus`, `connectivityBonus`, `maxDepth`, `beamWidth`.
 
 ## Key Implementation Details
 
-- Board coordinates: (0,0) is top-left, (18,18) is bottom-right
-- Protocol is text-based for easy debugging and replay parsing
-- Move generation uses proximity heuristic (within 2 cells of existing stones)
-- Minimax forced response: when opponent has winning threat, only blocking moves are considered
-- No global state: all game state flows through Connection messages or is local to Board objects
-- Weight architecture: Only ratios matter, `five` is fixed reference point
-- Randomness: Uses `std::mt19937` with random_device seeding for game variety
+- Board: 19x19, (0,0) top-left
+- Header-only engine — no compilation units beyond app main.cpp files
+- Move generation: proximity heuristic (within 2 cells of existing stones)
+- Candidate generation uses stack-allocated bitmask (no heap allocation)
+- No global state: all game state flows through Connection messages
+- ImGui submodule in `external/imgui/` — compiled as part of SDL app target
 
 ## Future Development Plans
 
-**Planned Features:**
-- **gRPC integration** - Network play support
-- **Google Test** - Unit tests for pattern detection, threat detection, game logic
-- **SDL3 GUI** - Graphical interface (ncurses play mode already exists for terminal)
-- **Genetic Algorithm** - Weight optimization for bot intelligence
-  - Alternative: Simplex optimization (implementation available in `/home/dev/simplex/`)
-  - Challenge: Noisy objective function, self-play problem, ~200-500 games per evaluation needed
-  - Fix some weights (five, openFour), optimize remaining ~10 parameters
-- **Space Awareness** - Don't score patterns in lines too short to ever reach five
-- **Pattern Detection Improvements** - Verify no double-counting, better threat recognition
+- **SDL3 GUI** — Complete the SDL player implementation (board rendering, mouse/keyboard input)
+- **Google Test** — Unit tests for pattern detection, threat detection, game logic (in battle app)
+- **Genetic Algorithm** — Weight optimization for bot intelligence
+- **Space Awareness** — Don't score patterns in lines too short to reach five
+- **Pattern Detection Improvements** — Verify no double-counting, better threat recognition
+- **gRPC integration** — Network play support
 
 **Session History:**
 - See `2026-02-05-summary.txt` for initial development log
